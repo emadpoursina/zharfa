@@ -357,7 +357,7 @@ Release 1 requirements (F1–F18) are binding for the phase plan. Release 2–3 
 
 1. WHEN the README install steps are followed on the manager's Windows laptop, THE System SHALL start the database, API, web frontend, and reverse proxy with Docker Compose (Docker Desktop) and serve them on localhost only.
 2. THE System SHALL NOT accept connections from any network, at the company or elsewhere; its only outbound connections are the read-only Mabna connection during a sync and the cloud AI provider.
-3. WHEN the laptop is on the company LAN and the manager clicks "Sync now", THE System SHALL run an incremental sync from Mabna through the read-only connector. WHEN the laptop is off the LAN, every report SHALL keep working from the last synced copy.
+3. WHEN the laptop is connected to the company LAN by Ethernet cable (Wi-Fi does not reach Mabna) and the manager clicks "Sync now", THE System SHALL run an incremental sync from Mabna through the read-only connector. WHEN the laptop is off the LAN, every report SHALL keep working from the last synced copy.
 4. THE System SHALL keep the nightly schedule disabled on the laptop install.
 5. THE System SHALL back up the Zharfa PostgreSQL database before each sync run and on demand, keep the last backups on the laptop, and have the restore procedure tested once before go-live.
 6. WHEN the go-live checklist is complete, THE System SHALL have passed the F2 and F17 reconciliation checks on real data for three sample months, and the owner's acceptance of real data on the laptop SHALL be recorded in it.
@@ -457,11 +457,11 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | R4 | The local model may be too slow or weak in Persian on the available hardware | Medium | F12 benchmark; cloud fallback with aggregates and owner approval |
 | R5 | Mabna's per-user report views filter on `HOST_ID()` and return no rows to a read-only client | Medium | Compute from base tables or non-host-filtered views only (spec 002 FR-09) |
 | R6 | Data is up to a month old between visits | Medium | Last-sync time on every page, stale-data notice after 35 days, sync on every company visit |
-| R9 | Laptop loss or theft exposes real company data; the Zharfa sign-in is the only protection (no disk encryption) | High | Accepted by the owner and recorded in the go-live checklist; Release 1 syncs purchasing and vendor-financial data only; strong Admin and manager passwords |
+| R9 | Laptop loss or theft exposes real company data; the Zharfa sign-in is the only protection (no disk encryption) | High | Accepted by the owner (confirmed 2026-11-29); the signed record goes in the go-live checklist; Release 1 syncs purchasing and vendor-financial data only; strong Admin and manager passwords |
 | R10 | Cloud AI needs internet and sends aggregates outside the company | Medium | Owner approval recorded; aggregates only (F12); the assistant reports unavailability offline and dashboards still work |
 | R7 | Development cannot see real data off-site | Medium | Simulator with synthetic data; aggregate control totals only with owner approval; reconciliation on-site |
 | R8 | Scope growth from new report requests during Release 1 | Medium | New requests go to a report catalogue and a later phase or release |
-| A1 | The manager's laptop runs Windows with Docker Desktop and, on the company LAN, can reach Mabna's SQL Server | — | Confirmed during Phase 7 preparation; Windows-services fallback |
+| A1 | The manager's laptop runs Windows with Docker Desktop and, on the company LAN, can reach Mabna's SQL Server | — | Confirmed 2026-11-29: Docker Desktop runs on the laptop, no paid licence needed, Mabna reachable over wired LAN only |
 | A2 | Real company data leaves the site only on the manager's laptop, by owner decision (v3.1); it never reaches development machines or the repo | — | Recorded in the go-live checklist; aggregates-only cloud AI (F12) |
 
 ## 13. Open Questions
@@ -469,9 +469,10 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 - Which Mabna tables and operation codes hold purchase invoices, purchase returns, and the vendor (supplier) master? (On-site verification, Phase 1.)
 - Does the company's accounting treat purchase VAT and purchase discounts the way the default formula assumes? (Accounting, before Phase 1 sign-off.)
 - How does Mabna compute a vendor balance: accounting documents, payable cheques (ChqTp 4/6/8/18), allocations, or a mix? (On-site verification, Phase 6.)
-- What are the laptop's specs (Windows edition, RAM, disk), and can it run Docker Desktop with WSL2? (Phase 7 preparation.)
-- Does the company need a paid Docker Desktop subscription (required above 250 employees or USD 10M revenue), or should the Windows-services fallback be used? (Owner, Phase 7 preparation.)
-- Does the company firewall let the laptop reach Mabna's SQL Server port when it joins the LAN (wired or Wi-Fi)? (IT, Phase 7 preparation.)
+- Can the laptop run Docker Desktop? (Answered 2026-11-29: yes.)
+- Does the company need a paid Docker Desktop subscription? (Answered 2026-11-29: no.)
+- Can the laptop reach Mabna's SQL Server on the company network? (Answered 2026-11-29: yes, over a wired LAN connection only, not Wi-Fi.)
+- Does the owner approve real data on the laptop protected by the sign-in only, and the cloud AI with aggregates only? (Answered 2026-11-29: yes; both signed in the go-live checklist.)
 - Who in the company holds each seeded role at go-live? (Answered in v3.1: the manager only, with the developer as Admin.)
 - Does management want any product categorization beyond Mabna's own drug groups and classes for the category filter? (Owner, Phase 2.)
 - When should Release 2 planning start, and does the spec 002 receivables work need refreshing against newer Mabna data by then? (Owner, after Release 1 go-live.)

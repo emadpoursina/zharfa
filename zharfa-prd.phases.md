@@ -117,7 +117,7 @@
 **Exit criteria:**
 - [ ] Following the README on the manager's Windows laptop starts database, API, frontend, and proxy with Docker Desktop and serves them on localhost only
 - [ ] No Zharfa port accepts a connection from another machine, on the company LAN or elsewhere
-- [ ] On the company LAN, the first full load and a later "Sync now" complete from Mabna; off the LAN, Sync now fails with the "company network not reachable" message and keeps the data, and every report still opens
+- [ ] On the company LAN (wired), the first full load and a later "Sync now" complete from Mabna; off the LAN, Sync now fails with the "company network not reachable" message and keeps the data, and every report still opens
 - [ ] The nightly schedule is disabled; with the last sync set older than 35 days, every page shows the stale-data notice
 - [ ] A backup is taken before each sync and on demand, and a restore to a clean install is tested once
 - [ ] Purchase totals (F2) and vendor balances (F17) reconcile with Mabna for three sample months on real data
