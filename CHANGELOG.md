@@ -23,6 +23,8 @@
 - Reports never show payments, vendor balance, credit, price differences or profit.
 
 ## [Unreleased] - Zharfa Release 1, Phase 1: Real Purchase Data
+### Changed
+- `make up` / `deploy/zharfa.sh` / `deploy/zharfa.ps1` in demo mode start the Mabna simulator and include `docker-compose.purchasing-dev.yml`, so purchasing KPIs are not stuck as `source-item-unmapped` after a plain stack start.
 ### Added
 - Install data mode `ZHARFA_DATA_MODE` (required, `production` or `demo`). Production shows real Mabna purchasing data only and hides the demo pages and the AI chat; demo labels all data as demonstration data.
 - Purchasing Overview for Managers and Admins (`GET /api/overview/purchasing`): net, gross, returns and VAT for a Jalali month, comparison with the previous month, a 12-month trend, active vendors, and the top five vendors and products.

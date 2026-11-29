@@ -7,24 +7,12 @@
 #   ./deploy/zharfa.sh status   show container status
 #   ./deploy/zharfa.sh logs     follow API logs (Ctrl+C to stop)
 #   ./deploy/zharfa.sh reset    stop AND delete the database (asks first)
+#
+# In demo mode, up/restart also start the Mabna simulator (when present) and
+# include docker-compose.purchasing-dev.yml so purchasing KPIs have a source map.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-
-FILES=(-f deploy/docker-compose.yml)
-if [ -f deploy/docker-compose.9router.yml ]; then
-  FILES+=(-f deploy/docker-compose.9router.yml)
-fi
-
-compose() { docker compose "${FILES[@]}" "$@"; }
-
-require_env() {
-  if [ ! -f deploy/.env ]; then
-    echo "deploy/.env is missing." >&2
-    echo "Create it with: cp deploy/.env.example deploy/.env  (then set POSTGRES_PASSWORD)" >&2
-    exit 1
-  fi
-}
 
 # Compose interpolates every service before running any subcommand, so the
 # required app-level variables must resolve even for down/status/reset. Those
@@ -35,31 +23,100 @@ stop_env() {
   export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-unused-by-down}"
 }
 
+require_env() {
+  if [ ! -f deploy/.env ]; then
+    echo "deploy/.env is missing." >&2
+    echo "Create it with: cp deploy/.env.example deploy/.env  (then set POSTGRES_PASSWORD)" >&2
+    exit 1
+  fi
+}
+
+# Read ZHARFA_DATA_MODE from deploy/.env (last assignment wins). Empty when unset.
+env_data_mode() {
+  if [ ! -f deploy/.env ]; then
+    echo ""
+    return
+  fi
+  sed -n 's/^ZHARFA_DATA_MODE=//p' deploy/.env | tail -n 1 | tr -d '\r' | tr -d ' '
+}
+
+# Build the compose file list for this command. Demo mounts the simulator source
+# map via purchasing-dev; production never does (real map stays in mabna-config).
+compose_files() {
+  local mode="${1:-}"
+  FILES=(-f deploy/docker-compose.yml)
+  if [ -f deploy/docker-compose.9router.yml ]; then
+    FILES+=(-f deploy/docker-compose.9router.yml)
+  fi
+  if [ "$mode" = "demo" ] && [ -f deploy/docker-compose.purchasing-dev.yml ]; then
+    if [ ! -f deploy/mabna-sim/generated/purchase-source-map.json ] \
+      || [ ! -f deploy/mabna-sim/generated/allowlist.txt ]; then
+      echo "demo mode needs the Mabna simulator map and allowlist:" >&2
+      echo "  deploy/mabna-sim/generated/purchase-source-map.json" >&2
+      echo "  deploy/mabna-sim/generated/allowlist.txt" >&2
+      echo "See deploy/mabna-sim/README.md" >&2
+      exit 1
+    fi
+    FILES+=(-f deploy/docker-compose.purchasing-dev.yml)
+  fi
+}
+
+compose() { docker compose "${FILES[@]}" "$@"; }
+
+# Offline simulator for demo purchasing sync. Separate compose project; left
+# running on down so its volume is not tied to the main stack lifecycle.
+start_mabna_sim_if_demo() {
+  local mode="$1"
+  if [ "$mode" != "demo" ] || [ ! -f deploy/docker-compose.mabna-sim.yml ]; then
+    return 0
+  fi
+  echo "Starting Mabna simulator (demo)…"
+  docker compose -f deploy/docker-compose.mabna-sim.yml up -d
+}
+
 case "${1:-up}" in
   up)
     require_env
+    mode="$(env_data_mode)"
+    compose_files "$mode"
+    start_mabna_sim_if_demo "$mode"
     compose up --build -d
     port="$(sed -n 's/^ZHARFA_PORT=//p' deploy/.env | tail -n 1 | tr -d '\r')"
     echo ""
     echo "Zharfa is starting. Open http://localhost:${port:-8080}"
+    if [ "$mode" = "demo" ]; then
+      echo "Demo purchasing uses the simulator map. Pick a Jalali month with seed data (e.g. 1405-08),"
+      echo "or run Sync now from تنظیمات ← همگام‌سازی داده after the simulator is healthy."
+    fi
     ;;
   restart)
     require_env
+    mode="$(env_data_mode)"
+    compose_files "$mode"
+    start_mabna_sim_if_demo "$mode"
     compose up --build -d --force-recreate
     ;;
   down)
     stop_env
+    mode="$(env_data_mode)"
+    compose_files "${mode:-demo}"
     compose down
     ;;
   status)
     stop_env
+    mode="$(env_data_mode)"
+    compose_files "${mode:-demo}"
     compose ps
     ;;
   logs)
+    mode="$(env_data_mode)"
+    compose_files "${mode:-demo}"
     compose logs -f api
     ;;
   reset)
     stop_env
+    mode="$(env_data_mode)"
+    compose_files "${mode:-demo}"
     read -r -p "This deletes the Zharfa database volume. Type 'yes' to continue: " answer
     if [ "$answer" = "yes" ]; then
       compose down -v

@@ -7,6 +7,9 @@
 #   .\deploy\zharfa.ps1 logs      follow API logs (Ctrl+C to stop)
 #   .\deploy\zharfa.ps1 reset     stop AND delete the database (asks first)
 #
+# In demo mode, up/restart also start the Mabna simulator (when present) and
+# include docker-compose.purchasing-dev.yml so purchasing KPIs have a source map.
+#
 # If PowerShell blocks the script, run it once with:
 #   powershell -ExecutionPolicy Bypass -File .\deploy\zharfa.ps1 up
 
@@ -18,13 +21,49 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
-$files = @('-f', 'deploy/docker-compose.yml')
-if (Test-Path 'deploy/docker-compose.9router.yml') {
-    $files += @('-f', 'deploy/docker-compose.9router.yml')
+function Get-EnvDataMode {
+    if (-not (Test-Path 'deploy/.env')) {
+        return ''
+    }
+    $line = Get-Content 'deploy/.env' |
+        Where-Object { $_ -match '^ZHARFA_DATA_MODE=' } |
+        Select-Object -Last 1
+    if (-not $line) {
+        return ''
+    }
+    return ($line -replace '^ZHARFA_DATA_MODE=', '').Trim()
+}
+
+function Get-ComposeFiles {
+    param([string]$Mode)
+
+    $files = @('-f', 'deploy/docker-compose.yml')
+    if (Test-Path 'deploy/docker-compose.9router.yml') {
+        $files += @('-f', 'deploy/docker-compose.9router.yml')
+    }
+    if ($Mode -eq 'demo' -and (Test-Path 'deploy/docker-compose.purchasing-dev.yml')) {
+        $map = 'deploy/mabna-sim/generated/purchase-source-map.json'
+        $allow = 'deploy/mabna-sim/generated/allowlist.txt'
+        if (-not (Test-Path $map) -or -not (Test-Path $allow)) {
+            Write-Error @"
+demo mode needs the Mabna simulator map and allowlist:
+  $map
+  $allow
+See deploy/mabna-sim/README.md
+"@
+        }
+        $files += @('-f', 'deploy/docker-compose.purchasing-dev.yml')
+    }
+    return $files
 }
 
 function Invoke-Compose {
-    & docker compose @files @args
+    param(
+        [string[]]$ComposeFiles,
+        [Parameter(ValueFromRemainingArguments = $true)]
+        [string[]]$ComposeArgs
+    )
+    & docker compose @ComposeFiles @ComposeArgs
     if ($LASTEXITCODE -ne 0) {
         throw "docker compose exited with code $LASTEXITCODE"
     }
@@ -36,30 +75,71 @@ function Assert-EnvFile {
     }
 }
 
+function Start-MabnaSimIfDemo {
+    param([string]$Mode)
+    if ($Mode -ne 'demo' -or -not (Test-Path 'deploy/docker-compose.mabna-sim.yml')) {
+        return
+    }
+    Write-Host 'Starting Mabna simulator (demo)…'
+    & docker compose -f deploy/docker-compose.mabna-sim.yml up -d
+    if ($LASTEXITCODE -ne 0) {
+        throw "docker compose (mabna-sim) exited with code $LASTEXITCODE"
+    }
+}
+
 switch ($Command) {
     'up' {
         Assert-EnvFile
-        Invoke-Compose up --build -d
+        $mode = Get-EnvDataMode
+        $files = Get-ComposeFiles -Mode $mode
+        Start-MabnaSimIfDemo -Mode $mode
+        Invoke-Compose -ComposeFiles $files up --build -d
+        $port = '8080'
+        $portLine = Get-Content 'deploy/.env' |
+            Where-Object { $_ -match '^ZHARFA_PORT=' } |
+            Select-Object -Last 1
+        if ($portLine) {
+            $port = ($portLine -replace '^ZHARFA_PORT=', '').Trim()
+        }
         Write-Host ''
-        Write-Host 'Zharfa is starting. Open http://localhost:8080 (or the ZHARFA_PORT in deploy/.env).'
+        Write-Host "Zharfa is starting. Open http://localhost:$port"
+        if ($mode -eq 'demo') {
+            Write-Host 'Demo purchasing uses the simulator map. Pick a Jalali month with seed data (e.g. 1405-08),'
+            Write-Host 'or run Sync now from تنظیمات ← همگام‌سازی داده after the simulator is healthy.'
+        }
     }
     'restart' {
         Assert-EnvFile
-        Invoke-Compose up --build -d --force-recreate
+        $mode = Get-EnvDataMode
+        $files = Get-ComposeFiles -Mode $mode
+        Start-MabnaSimIfDemo -Mode $mode
+        Invoke-Compose -ComposeFiles $files up --build -d --force-recreate
     }
     'down' {
-        Invoke-Compose down
+        $mode = Get-EnvDataMode
+        if (-not $mode) { $mode = 'demo' }
+        $files = Get-ComposeFiles -Mode $mode
+        Invoke-Compose -ComposeFiles $files down
     }
     'status' {
-        Invoke-Compose ps
+        $mode = Get-EnvDataMode
+        if (-not $mode) { $mode = 'demo' }
+        $files = Get-ComposeFiles -Mode $mode
+        Invoke-Compose -ComposeFiles $files ps
     }
     'logs' {
-        Invoke-Compose logs -f api
+        $mode = Get-EnvDataMode
+        if (-not $mode) { $mode = 'demo' }
+        $files = Get-ComposeFiles -Mode $mode
+        Invoke-Compose -ComposeFiles $files logs -f api
     }
     'reset' {
+        $mode = Get-EnvDataMode
+        if (-not $mode) { $mode = 'demo' }
+        $files = Get-ComposeFiles -Mode $mode
         $answer = Read-Host "This deletes the Zharfa database volume. Type 'yes' to continue"
         if ($answer -eq 'yes') {
-            Invoke-Compose down -v
+            Invoke-Compose -ComposeFiles $files down -v
             Write-Host "Database removed. Run '.\deploy\zharfa.ps1 up' to start fresh."
         } else {
             Write-Host 'Cancelled.'

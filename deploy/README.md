@@ -32,7 +32,12 @@ If PowerShell blocks the script, run it once as
 `powershell -ExecutionPolicy Bypass -File .\deploy\zharfa.ps1 up`.
 
 The helpers include `deploy/docker-compose.9router.yml` automatically when that
-file exists (the local 9router network override).
+file exists (the local 9router network override). When `ZHARFA_DATA_MODE=demo`,
+`up` / `restart` also start `deploy/docker-compose.mabna-sim.yml` (if present)
+and include `deploy/docker-compose.purchasing-dev.yml` so the API mounts the
+simulator source map and allowlist. Production mode never adds that override.
+Requires `deploy/mabna-sim/generated/purchase-source-map.json` and
+`allowlist.txt` (see `deploy/mabna-sim/README.md`).
 
 ## Install (manual)
 
@@ -145,7 +150,10 @@ docker compose -f deploy/docker-compose.yml run --rm api reconcile purchasing --
 
 `deploy/docker-compose.purchasing-dev.yml` runs the API in `Development` with `demo` data against the offline Mabna
 simulator (`deploy/mabna-sim/`, synthetic data). It mounts the simulator's map and allowlist under
-`/etc/zharfa/mabna-sim`, a folder separate from the production `/etc/zharfa/mabna` mount:
+`/etc/zharfa/mabna-sim`, a folder separate from the production `/etc/zharfa/mabna` mount.
+
+In demo mode, `make up` / `./deploy/zharfa.sh up` already starts the simulator and applies this override.
+The manual equivalent:
 
 ```bash
 docker compose -f deploy/docker-compose.mabna-sim.yml up -d

@@ -1,7 +1,7 @@
 # Zharfa — Docker Compose shortcuts.
 # Thin wrappers over deploy/zharfa.sh so the stack can be driven with make.
-# The helper keeps its own env checks and includes docker-compose.9router.yml
-# automatically when that file exists.
+# The helper keeps its own env checks; in demo mode it also starts the Mabna
+# simulator and includes docker-compose.purchasing-dev.yml (plus 9router when present).
 
 .PHONY: up down
 
