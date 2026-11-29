@@ -1,12 +1,13 @@
 # Product Requirements Document: Zharfa
 
-**Version:** 3.0
-**Date:** 2026-11-16
+**Version:** 3.1
+**Date:** 2026-11-29 (v3.0: 2026-11-16)
 **Status:** Governing — confirmed in discovery 2026-11-16; Release 1 detailed, Releases 2–3 outlined
 **Author:** PRD Writer Agent, based on discovery with Emad Poursina
 **Supersedes:** [`docs/prd-archive/PRD-v1.1.md`](docs/prd-archive/PRD-v1.1.md) (vision reference) and [`docs/prd-archive/zharfa-demo1-prd.md`](docs/prd-archive/zharfa-demo1-prd.md) v2.0 (Demo 1 history)
 **Product direction from:** [`docs/prd-archive/prd-direction-three-releases.md`](docs/prd-archive/prd-direction-three-releases.md) ("Approved Project Direction"), reconciled with Demo 1 and spec 002 findings
 **Phase plan:** [`zharfa-prd.phases.md`](./zharfa-prd.phases.md) (Release 1)
+**v3.1 change (2026-11-29):** Release 1 no longer deploys to a company LAN server. It runs on the manager's Windows laptop with a local copy of the data. The manager refreshes that copy with "Sync now" while on the company LAN (about monthly), then uses Zharfa off-site, disconnected from Mabna. The owner accepts that real data leaves the site on this laptop, protected by the Zharfa sign-in only. The manager is the only live user, and the AI uses the cloud provider with aggregates only. Affected: F1, F12, F18, §4, §8, §9, §11, §12, §13 and Phase 7.
 
 ---
 
@@ -18,11 +19,11 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 
 | Element | Detail |
 |---------|--------|
-| **Who** | Management, purchasing staff, and finance staff of one pharmaceutical distribution company, working on Windows PCs in the company LAN; one administrator who runs the platform |
+| **Who** | Management, purchasing staff, and finance staff of one pharmaceutical distribution company, working on Windows PCs. Release 1 serves the manager alone, on their own laptop; one administrator (the developer) installs and maintains it |
 | **Problem** | Purchasing, vendor, sales, and inventory information sits in Mabna and is hard to combine and analyze. Answers need manually prepared reports, and cross-department questions (what we buy vs what we sell vs what we hold) cannot be answered quickly |
-| **Solution** | A read-only analytics layer around Mabna: nightly-synced reporting database, reconciled metric definitions, Persian dashboards and reports, export, and a central AI agent that answers questions only from approved metrics and cites its period, filters, and source |
+| **Solution** | A read-only analytics layer around Mabna: a periodically synced local reporting database, reconciled metric definitions, Persian dashboards and reports, export, and a central AI agent that answers questions only from approved metrics and cites its period, filters, and source |
 | **Name** | Zharfa (PRDs before v3.0 used the working name "Pharmacy Analytics") |
-| **Business model** | Internal tool for one company; self-hosted, no licensing or monetization. Cost drivers: on-prem server, optional cloud AI usage |
+| **Business model** | Internal tool for one company; self-hosted, no licensing or monetization. Cost drivers: the manager's laptop, cloud AI usage |
 
 ## 3. User Personas
 
@@ -31,34 +32,34 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 - **Who they are**: Company owner or senior manager; reads numbers, not SQL. Saw and accepted Demo 1.
 - **Goals**: See total purchasing, top vendors and products, trends, and vendor balances at a glance; ask follow-up questions in Persian.
 - **Pain points**: Waits for staff to prepare reports from Mabna; cannot compare vendors or periods quickly.
-- **Context**: Office Windows PC (desktop shell or browser), a few times a week, often before vendor meetings.
+- **Context**: Their own Windows laptop (desktop shell or browser), a few times a week, often before vendor meetings, usually away from the company network. Brings the laptop to the company about once a month to refresh the data.
 
 ### Secondary Persona: Purchasing Officer (role `Purchasing`)
 
 - **Who they are**: Staff member who places and tracks orders with vendors.
 - **Goals**: Purchase history per vendor and product, returns, price and volume trends, vendor comparison, Excel export.
 - **Pain points**: Mabna's printed reports are fixed and hard to filter or combine.
-- **Context**: Daily, on an office PC; does not see vendor financials.
+- **Context**: Daily, on an office PC; does not see vendor financials. No live Purchasing users in Release 1 (laptop install, manager only); the role stays seeded and tested.
 
 ### Secondary Persona: Finance Officer (role `Finance`)
 
 - **Who they are**: Accounting staff responsible for vendor payments.
 - **Goals**: Vendor balances, outstanding payments, payment history, purchases vs payments.
 - **Pain points**: Balances are spread across accounting documents and cheques in Mabna.
-- **Context**: Weekly and at month end; confirms Zharfa's formulas against Mabna before sign-off.
+- **Context**: Weekly and at month end; confirms Zharfa's formulas against Mabna before sign-off. Not a Zharfa user in Release 1; the role stays seeded and tested.
 
 ### Supporting Persona: Administrator (role `Admin`)
 
-- **Who they are**: IT person or the developer operating the on-prem install.
+- **Who they are**: The developer, who installs and maintains Zharfa on the manager's laptop.
 - **Goals**: Run and monitor the Mabna sync, see data-quality issues, manage users and permissions, configure AI providers, back up and restore.
 - **Pain points**: Must guarantee nothing writes to Mabna and that secrets never leak.
-- **Context**: Occasional; server console and the Settings section.
+- **Context**: Occasional; the laptop's Docker Desktop console and the Settings section.
 
 ## 4. User Journeys
 
 ### Journey 1: Manager reviews vendor purchasing (Release 1 core path)
 
-1. Manager opens the Zharfa desktop app on an office PC and signs in.
+1. Manager opens the Zharfa desktop app on their laptop, anywhere and with no company network connection, and signs in.
 2. Overview shows this month's net purchases, the trend, top vendors and products, and the last-sync time.
 3. Manager opens Vendors, picks a vendor, and sees its profile, purchase history, trend, and returns for the selected Jalali period.
 4. Manager compares that vendor with two others over the last six months.
@@ -73,14 +74,14 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 
 ### Journey 3: Administrator runs and checks the sync
 
-1. Admin opens Settings → Data sync, sees the last nightly run, its row counts and status.
-2. Clicks "Sync now"; the run appears with progress and finishes.
+1. At the company, the manager connects the laptop to the company LAN, opens Settings → Data sync, and sees the last run, its row counts and status.
+2. Clicks "Sync now"; the run appears with progress and finishes. The manager disconnects and the laptop keeps the refreshed copy.
 3. Opens Data quality, sees validation issues (for example missing vendor on a purchase line) with counts and examples, and which reports they affect.
 
 ### Journey 4: Admin configures the AI provider
 
-1. Admin opens Settings → AI, sees the local model (default) and its connection test.
-2. Optionally enables the cloud provider after recording owner approval; the screen states that only aggregated results are sent.
+1. Admin opens Settings → AI and sees the providers and their connection test. The local model stays the code default.
+2. On the manager's laptop install, the Admin enables the cloud provider after recording owner approval; the screen states that only aggregated results are sent. The laptop is too weak to host a local model (v3.1).
 
 ## 5. Feature Set
 
@@ -88,7 +89,7 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 
 | # | Feature | Description | Priority |
 |---|---------|-------------|----------|
-| F1 | Mabna purchase-data sync | Read-only full load, nightly incremental sync, and Admin "sync now" of vendors, products, purchase documents and returns into PostgreSQL | P0 |
+| F1 | Mabna purchase-data sync | Read-only full load, incremental "sync now" (run on the company LAN), and an optional nightly schedule, for vendors, products, purchase documents and returns into PostgreSQL | P0 |
 | F2 | Purchase metric definitions and reconciliation | Documented purchase formulas (net, gross, returns, VAT) with an API-vs-Mabna reconciliation gate | P0 |
 | F3 | Demo-data mode | Production installs show real data only; synthetic Demo 1 data and pages exist only in demo installs | P0 |
 | F4 | Overview dashboard (purchasing) | Company overview with Release 1 purchasing KPIs and last-sync time | P0 |
@@ -105,7 +106,7 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 | F15 | Saved reports | Save a report's filters and reopen it | P0 |
 | F16 | Excel export | Export report tables to .xlsx, permission-checked and audited | P0 |
 | F17 | Vendor financials | Vendor balances, outstanding payments, payment history, purchases vs payments, reconciled with Mabna | P0 |
-| F18 | LAN production deployment | Docker Compose install on the company LAN server with HTTPS, backup/restore, and a go-live checklist | P0 |
+| F18 | Manager-laptop deployment | Docker Desktop install on the manager's laptop on localhost only, monthly on-LAN data refresh, offline use, backup/restore, and a go-live checklist | P0 |
 
 ### V1.1 (Should-Have) — Release 2: Pharmacy Sales Analytics
 
@@ -169,10 +170,12 @@ Release 1 requirements (F1–F18) are binding for the phase plan. Release 2–3 
 #### Acceptance Criteria
 
 1. THE System SHALL read Mabna only through a read-only login and the connector's table allowlist, and SHALL refuse any statement other than SELECT before it reaches the server.
-2. WHEN the nightly schedule fires (default 02:00 local time), THE System SHALL run an incremental sync of the allowlisted purchasing tables into PostgreSQL and record a SyncJob with start time, end time, status, and row counts per table.
+2. WHERE the nightly schedule is enabled, WHEN it fires (default 02:00 local time), THE System SHALL run an incremental sync of the allowlisted purchasing tables into PostgreSQL and record a SyncJob with start time, end time, status, and row counts per table.
 3. WHEN an Admin clicks "Sync now", THE System SHALL start a sync run unless one is already running, in which case it SHALL show the running job instead.
 4. IF a sync run fails, THEN THE System SHALL keep the last successful data, mark the run failed with its error in SyncLog, and show the failure on the Data sync page.
 5. WHILE data is shown on any page, THE System SHALL display the completion time of the last successful sync.
+6. IF Mabna cannot be reached when a sync starts, THEN THE System SHALL fail the run with a message saying the company network is not reachable, and SHALL keep the existing data.
+7. WHILE the last successful sync is older than a configurable threshold (default 35 days), THE System SHALL show a stale-data notice on every page.
 
 ### F2: Purchase metric definitions and reconciliation
 
@@ -289,6 +292,8 @@ Release 1 requirements (F1–F18) are binding for the phase plan. Release 2–3 
 4. WHEN an Admin runs a connection test, THE System SHALL report success or the failure reason without exposing keys.
 5. THE System SHALL keep provider keys in server environment or Docker secrets only and SHALL NOT return them to any client.
 
+*v3.1 note:* The Release 1 laptop install runs the cloud provider (criterion 3), approved by the owner, because the laptop cannot host a Persian-capable local model. The local provider stays the code default for future server installs. Without internet access the assistant reports that it is unavailable, and dashboards keep working.
+
 ### F13: Central AI agent — purchasing
 
 **User Story:** As a Manager, I want to ask purchasing questions in Persian, so that I get answers without building reports.
@@ -344,16 +349,18 @@ Release 1 requirements (F1–F18) are binding for the phase plan. Release 2–3 
 4. IF a financial figure's source data is missing or unverified, THEN THE System SHALL show "data unavailable" for it.
 5. THE System SHALL show vendor financials only to roles with the vendor-financial permission.
 
-### F18: LAN production deployment
+### F18: Manager-laptop deployment
 
-**User Story:** As an Admin, I want a documented install on our server, so that the company can use Zharfa daily and recover from failure.
+**User Story:** As the Manager, I want Zharfa on my own laptop with a local copy of the data, so that I can read reports anywhere and refresh the data when I visit the company.
 
 #### Acceptance Criteria
 
-1. WHEN the README install steps are followed on the company LAN server, THE System SHALL start the database, API, web frontend, and reverse proxy with Docker Compose and serve over HTTPS on the LAN.
-2. THE System SHALL NOT be reachable from outside the company LAN in Release 1.
-3. THE System SHALL back up the Zharfa PostgreSQL database daily, and the restore procedure SHALL be tested once before go-live.
-4. WHEN the go-live checklist is complete, THE System SHALL have passed the F2 and F17 reconciliation checks on real data for three sample months.
+1. WHEN the README install steps are followed on the manager's Windows laptop, THE System SHALL start the database, API, web frontend, and reverse proxy with Docker Compose (Docker Desktop) and serve them on localhost only.
+2. THE System SHALL NOT accept connections from any network, at the company or elsewhere; its only outbound connections are the read-only Mabna connection during a sync and the cloud AI provider.
+3. WHEN the laptop is on the company LAN and the manager clicks "Sync now", THE System SHALL run an incremental sync from Mabna through the read-only connector. WHEN the laptop is off the LAN, every report SHALL keep working from the last synced copy.
+4. THE System SHALL keep the nightly schedule disabled on the laptop install.
+5. THE System SHALL back up the Zharfa PostgreSQL database before each sync run and on demand, keep the last backups on the laptop, and have the restore procedure tested once before go-live.
+6. WHEN the go-live checklist is complete, THE System SHALL have passed the F2 and F17 reconciliation checks on real data for three sample months, and the owner's acceptance of real data on the laptop SHALL be recorded in it.
 
 ### F19–F24: Release 2 — Pharmacy Sales Analytics (outline)
 
@@ -376,20 +383,21 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | Category | Requirement | Target |
 |----------|-------------|--------|
 | Data safety | Writes to Mabna | None: read-only login is the primary control; SELECT-only guard and allowlist are secondary |
-| Data safety | Mabna load | Scheduled sync runs off-hours (default 02:00); each Mabna query has a timeout (default 60 s) |
-| Data freshness | Sync | Nightly incremental + manual; last-sync time on every page |
+| Data safety | Mabna load | Syncs run on demand during the manager's visit (incremental after the first full load); each Mabna query has a timeout (default 60 s) |
+| Data freshness | Sync | Manual "sync now" on the company LAN, about monthly; last-sync time on every page and a stale-data notice after 35 days (configurable) |
 | Performance | Dashboard and report API on synced data | p95 < 2 s for 3 years of data |
-| Performance | First screen load on LAN | < 3 s |
-| Performance | AI answer (local model) | Target < 30 s; confirmed by the F12 benchmark |
-| Availability | Service hours | Business hours on the LAN; no formal SLA in Release 1 |
-| Recovery | Backup | Daily PostgreSQL backup; RPO 24 h; restore tested before go-live |
+| Performance | First screen load on the laptop | < 3 s |
+| Performance | AI answer (cloud provider) | Target < 30 s |
+| Availability | Service hours | Whenever the laptop is on; reports work offline; no formal SLA in Release 1 |
+| Recovery | Backup | PostgreSQL backup before each sync and on demand, on the laptop; restore tested before go-live. The data itself can be re-synced from Mabna; backups protect app data (users, saved reports, audit log) |
 | Security | Authentication | Username and password with hashed storage, server sessions; MFA deferred with remote access |
-| Security | Transport | HTTPS on the LAN |
+| Security | Transport | Localhost only, no network listener; TLS on the Mabna connection where Mabna's SQL Server supports it |
 | Security | Authorization | Server-side permission checks on every API; direct-API negative tests per role |
-| Security | Secrets | Server env or Docker secrets only; never in frontend bundle, repo, or logs |
-| Privacy | Cloud AI | Off by default; aggregates only when enabled with owner approval |
+| Security | Data at rest | Owner-accepted: real data on the laptop is protected by the Zharfa sign-in only (no disk or database encryption required in Release 1) |
+| Security | Secrets | Laptop server env or Docker secrets only (Mabna read-only login, cloud AI key); never in frontend bundle, repo, or logs |
+| Privacy | Cloud AI | Off by default in code; enabled on the laptop install with recorded owner approval; aggregates only |
 | Integrity | Reconciliation | API totals equal direct-source totals for every reconciled metric; mismatch blocks sign-off |
-| Scalability | Concurrent users (Release 1) | 20 |
+| Scalability | Concurrent users (Release 1) | 1 (the manager), plus the Admin for maintenance |
 | Localization | Language and calendar | Persian RTL, Jalali dates, Persian digits, Rial/Toman formatting, ی/ک normalization |
 | Accessibility | Level | WCAG 2.1 AA contrast and full keyboard navigation for dashboards and reports |
 | Labeling | Data source | Real company data labeled as such; demo installs labeled as demonstration data |
@@ -399,26 +407,26 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | Layer | Recommended | Rationale |
 |-------|-------------|-----------|
 | Backend | ASP.NET Core Web API (.NET 10) | Locked since Demo 1; all authorization and KPI calculation already server-side |
-| Auth | ASP.NET Core Identity-style local accounts with role/permission tables | Self-hosted LAN, no external identity provider; extends Demo 1's Manager/Admin RBAC |
+| Auth | ASP.NET Core Identity-style local accounts with role/permission tables | Self-hosted, no external identity provider; extends Demo 1's Manager/Admin RBAC |
 | Frontend | React + TypeScript + Vite + Tailwind, Vazirmatn font | Locked since Demo 1; shared by browser and desktop shell |
-| Desktop | WebView2 + WPF thin shell | Locked since Demo 1; office PCs run Windows |
+| Desktop | WebView2 + WPF thin shell | Locked since Demo 1; the manager's laptop runs Windows |
 | Database | PostgreSQL (reporting copy + app data) | Locked; reserved SourceRecord/SyncJob/SyncLog tables already exist for the sync |
 | Source connector | Microsoft.Data.SqlClient read-only connector (spec 002 code) | Already built with allowlist, SELECT-only guard, and write checks; tested against the simulator |
-| Sync scheduler | .NET hosted background service | No new dependency for a nightly job at this data volume (largest table ~416k rows) |
-| Dev source | `deploy/mabna-sim/` SQL Server simulator with synthetic data | Real data never leaves the site; schema captured as metadata only |
-| AI (default) | Local model via Ollama behind the existing `IAiProvider` | Real data stays on-prem; the seam exists (`OllamaAiProvider` is a stub today) |
-| AI (optional) | Existing cloud provider, aggregates only | Kept from Demo 1; opt-in with owner approval |
+| Sync scheduler | .NET hosted background service | No new dependency for a nightly job at this data volume (largest table ~416k rows); disabled on the laptop install |
+| Dev source | `deploy/mabna-sim/` SQL Server simulator with synthetic data | Real data never reaches development machines or the repo; schema captured as metadata only |
+| AI (code default) | Local model via Ollama behind the existing `IAiProvider` | Default for future server installs |
+| AI (laptop install) | Existing cloud provider, aggregates only | The laptop cannot host a local model; enabled with owner approval |
 | Excel export | Server-side .xlsx library (for example ClosedXML, MIT) | Exports must be permission-checked and audited server-side; final choice justified in the phase's plan |
 | Charts | Existing frontend chart components; add a library only if the plan justifies it | Avoid new dependencies without need |
-| Hosting | Docker Compose on the company LAN server, nginx reverse proxy with TLS | Self-hosted, next to Mabna, no cloud dependency |
+| Hosting | Docker Compose on Docker Desktop (WSL2) on the manager's laptop, nginx reverse proxy bound to localhost | Reports work offline; data refreshed on the company LAN |
 | CI/CD | `.ainative/project.yaml` validation commands run by the tester state | Existing project workflow |
-| Monitoring | Sync status page, structured application logs, audit log | Enough for a 20-user LAN install; full monitoring later |
+| Monitoring | Sync status page, structured application logs, audit log | Enough for a single-user laptop install; full monitoring later |
 
 ### Liberties and Alternatives
 
-- Assumes the LAN server can run Docker and reach Mabna's SQL Server. If it cannot run Linux containers, the API and database can run as Windows services with the same configuration.
-- Assumes a Persian-capable local model performs acceptably on the server. If the F12 benchmark fails, the fallback is the cloud provider with aggregates only (owner approval required) while hardware is sourced.
-- Direct live queries to Mabna for selected reports remain possible later through the same connector if nightly freshness proves too slow.
+- Assumes the laptop can run Docker Desktop (WSL2) and, on the company LAN, reach Mabna's SQL Server port. If Docker Desktop is not possible, the API and database can run as Windows services with the same configuration.
+- The local model stays in code for a later server install; the laptop uses the cloud provider (aggregates only, owner approval).
+- A company LAN server install (the v3.0 plan) remains possible later with the same stack, re-enabling the nightly schedule.
 
 ## 10. Design Direction
 
@@ -433,8 +441,8 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | Metric | Target | Measurement |
 |--------|--------|-------------|
 | Reconciliation | Purchase and vendor totals equal Mabna for 3 sample months (100%) | Reconciliation check log, before sign-off |
-| Adoption | Management and Purchasing users sign in at least weekly for the first 2 months after go-live | Audit log |
-| Time to report | A vendor purchase report in under 1 minute, compared with today's manual process | Timed walkthrough with a purchasing officer at go-live |
+| Adoption | The manager signs in at least weekly for the first 2 months after go-live | Audit log |
+| Time to report | A vendor purchase report in under 1 minute, compared with today's manual process | Timed walkthrough with the manager at go-live |
 | AI accuracy | On a fixed 20-question Persian purchasing test set, every answer is correct and cited or says "data unavailable" | Test set run at Phase 4 and at go-live |
 | Data quality | No report shows figures from records with unflagged validation issues | Data-quality page review at go-live |
 | Mabna safety | Zero write statements reach Mabna | Login permission check plus connector guard tests |
@@ -448,19 +456,23 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | R3 | Vendor balances may be spread across accounting documents and payable cheques in ways that are hard to reproduce | High | Vendor financials are the last Release 1 phase, reconciliation-gated, with "data unavailable" when unverified |
 | R4 | The local model may be too slow or weak in Persian on the available hardware | Medium | F12 benchmark; cloud fallback with aggregates and owner approval |
 | R5 | Mabna's per-user report views filter on `HOST_ID()` and return no rows to a read-only client | Medium | Compute from base tables or non-host-filtered views only (spec 002 FR-09) |
-| R6 | Nightly sync may be too stale for some users | Low | "Sync now" button; revisit cadence after go-live |
+| R6 | Data is up to a month old between visits | Medium | Last-sync time on every page, stale-data notice after 35 days, sync on every company visit |
+| R9 | Laptop loss or theft exposes real company data; the Zharfa sign-in is the only protection (no disk encryption) | High | Accepted by the owner and recorded in the go-live checklist; Release 1 syncs purchasing and vendor-financial data only; strong Admin and manager passwords |
+| R10 | Cloud AI needs internet and sends aggregates outside the company | Medium | Owner approval recorded; aggregates only (F12); the assistant reports unavailability offline and dashboards still work |
 | R7 | Development cannot see real data off-site | Medium | Simulator with synthetic data; aggregate control totals only with owner approval; reconciliation on-site |
 | R8 | Scope growth from new report requests during Release 1 | Medium | New requests go to a report catalogue and a later phase or release |
-| A1 | The company LAN server can run Docker Compose and reach Mabna | — | Confirmed on-site during Phase 7 preparation; Windows-services fallback |
-| A2 | Real company data stays on the LAN; only the owner can approve otherwise | — | Enforced by F12 and the deployment design |
+| A1 | The manager's laptop runs Windows with Docker Desktop and, on the company LAN, can reach Mabna's SQL Server | — | Confirmed during Phase 7 preparation; Windows-services fallback |
+| A2 | Real company data leaves the site only on the manager's laptop, by owner decision (v3.1); it never reaches development machines or the repo | — | Recorded in the go-live checklist; aggregates-only cloud AI (F12) |
 
 ## 13. Open Questions
 
 - Which Mabna tables and operation codes hold purchase invoices, purchase returns, and the vendor (supplier) master? (On-site verification, Phase 1.)
 - Does the company's accounting treat purchase VAT and purchase discounts the way the default formula assumes? (Accounting, before Phase 1 sign-off.)
 - How does Mabna compute a vendor balance: accounting documents, payable cheques (ChqTp 4/6/8/18), allocations, or a mix? (On-site verification, Phase 6.)
-- What hardware does the LAN server have (CPU, RAM, GPU), and can it host a local model? (Phase 4 benchmark.)
-- Who in the company holds each seeded role at go-live? (Owner, Phase 3.)
+- What are the laptop's specs (Windows edition, RAM, disk), and can it run Docker Desktop with WSL2? (Phase 7 preparation.)
+- Does the company need a paid Docker Desktop subscription (required above 250 employees or USD 10M revenue), or should the Windows-services fallback be used? (Owner, Phase 7 preparation.)
+- Does the company firewall let the laptop reach Mabna's SQL Server port when it joins the LAN (wired or Wi-Fi)? (IT, Phase 7 preparation.)
+- Who in the company holds each seeded role at go-live? (Answered in v3.1: the manager only, with the developer as Admin.)
 - Does management want any product categorization beyond Mabna's own drug groups and classes for the category filter? (Owner, Phase 2.)
 - When should Release 2 planning start, and does the spec 002 receivables work need refreshing against newer Mabna data by then? (Owner, after Release 1 go-live.)
 

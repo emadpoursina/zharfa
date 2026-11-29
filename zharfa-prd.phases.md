@@ -1,7 +1,7 @@
 # Phase plan: Zharfa — Release 1 (Vendor & Purchasing Analytics)
 
 **PRD:** ./zharfa-prd.md
-**Date:** 2026-11-16
+**Date:** 2026-11-16 (Phase 7 revised 2026-11-29 for PRD v3.1: manager-laptop deployment)
 **MVP complete after:** Phase 7
 
 ## Phase 1: Real purchase data
@@ -108,19 +108,22 @@
 **Out of scope:** Customer receivables and cash received (Release 2), profitability and inventory valuation (Releases 2–3).
 **Spec:** specs/008-vendor-financials
 
-## Phase 7: Go-live on the LAN server
+## Phase 7: Go-live on the manager's laptop
 
-**Goal:** The company uses Zharfa daily on its own LAN server, with backups and a signed-off reconciliation on real data.
+**Goal:** The manager uses Zharfa on their own laptop anywhere, refreshes the local data on the company LAN about once a month, and the real-data reconciliation is signed off.
 **Scope:**
 - F18 — all
+- F1 — part: AC6–AC7 (unreachable-Mabna message, stale-data notice)
 **Exit criteria:**
-- [ ] Following the README on the company LAN server starts database, API, frontend, and proxy with Docker Compose and serves HTTPS on the LAN
-- [ ] The service is not reachable from outside the LAN
-- [ ] The daily backup runs and a restore to a clean instance is tested once
+- [ ] Following the README on the manager's Windows laptop starts database, API, frontend, and proxy with Docker Desktop and serves them on localhost only
+- [ ] No Zharfa port accepts a connection from another machine, on the company LAN or elsewhere
+- [ ] On the company LAN, the first full load and a later "Sync now" complete from Mabna; off the LAN, Sync now fails with the "company network not reachable" message and keeps the data, and every report still opens
+- [ ] The nightly schedule is disabled; with the last sync set older than 35 days, every page shows the stale-data notice
+- [ ] A backup is taken before each sync and on demand, and a restore to a clean install is tested once
 - [ ] Purchase totals (F2) and vendor balances (F17) reconcile with Mabna for three sample months on real data
-- [ ] The desktop shell on an office PC signs in and runs Journey 1 end to end
-- [ ] Go-live checklist signed: secrets only in server env, cloud AI off unless approved, timed vendor report under 1 minute
-**Out of scope:** Remote or VPN access, monitoring beyond the sync page and logs, Release 2 work.
+- [ ] The desktop shell on the laptop, off the company network, signs in and runs Journey 1 end to end (AI answers when the laptop has internet)
+- [ ] Go-live checklist signed: owner accepts real data on the laptop protected by the Zharfa sign-in only; owner approval for the cloud AI recorded, aggregates only; secrets only in the laptop's server env; manager and Admin accounts only; timed vendor report under 1 minute
+**Out of scope:** Disk or database encryption (owner-accepted risk), a company LAN server install, other users or office PCs, automatic or scheduled syncs, remote or VPN access, Release 2 work.
 **Spec:** none
 
 ## Deferred

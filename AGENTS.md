@@ -64,8 +64,9 @@
   never in the frontend bundle, the repo, or logs.
 - Real and synthetic data never mix: production installs show real data only;
   demo installs label everything as demonstration data; the AI uses one
-  dataset per install. Real Mabna data never leaves the company site or enters
-  the repo; development uses `deploy/mabna-sim/`.
+  dataset per install. Real Mabna data leaves the company site only on the
+  manager's laptop install (owner decision, PRD v3.1); it never reaches
+  development machines or the repo; development uses `deploy/mabna-sim/`.
 - Mabna is read-only: the read-only login is the primary control; the
   connector's SELECT-only guard and table allowlist are secondary. Never read
   Mabna's `HOST_ID()`-filtered report views on live Mabna.
@@ -75,8 +76,8 @@
 
 ## Project-specific notes
 
-- Mabna data reaches Zharfa through a nightly incremental sync plus an Admin
-  "sync now" into PostgreSQL via the reserved `SourceRecord/SyncJob/SyncLog`
+- Mabna data reaches Zharfa through an incremental sync (Admin "sync now"; an
+  optional nightly schedule, disabled on the laptop install) into PostgreSQL via the reserved `SourceRecord/SyncJob/SyncLog`
   tables; reports read the synced copy, never Mabna per request.
 - Reports are never built on assumed Mabna structures: verify the source
   tables on-site (`specs/002-mabna-accounting-connector/onsite-checklist.md`)
@@ -90,7 +91,12 @@
   never present a price difference as profit.
 - Roles are permission sets enforced server-side; Release 1 seeds Admin,
   Management, Purchasing and Finance (vendor financials: Management + Finance).
-- Release 1 deploys to the company LAN server only (HTTPS, no remote access).
+- Release 1 deploys to the manager's Windows laptop (Docker Desktop, localhost
+  only, no network listener). The manager refreshes the data with "sync now"
+  on the company LAN about monthly, then works offline. Only the manager (and
+  the Admin) use it; the AI runs on the cloud provider, aggregates only, with
+  owner approval. Data at rest is protected by the Zharfa sign-in only, an
+  owner-accepted risk (PRD v3.1).
 
 ## Repository commands
 
@@ -126,4 +132,5 @@ dotnet test backend/Zharfa.Api.Tests                              # backend unit
 - Platform Assistant, MCP tool catalog, AI anomaly/pattern engine, Metabase
   and Wren AI.
 - Remote/VPN/internet access, native mobile apps, PWA/Capacitor packaging,
-  push, offline, biometric auth, English UI.
+  push, PWA offline mode, biometric auth, English UI. (Off-network use of
+  the laptop install is in scope.)
