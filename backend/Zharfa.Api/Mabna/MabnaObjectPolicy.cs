@@ -193,7 +193,7 @@ public sealed class MabnaSourceUnreachableException(int? sqlErrorNumber = null) 
 {
     public const string Text =
         "شبکه شرکت در دسترس نیست: سرور مبنا پاسخ نداد. داده‌های قبلی دست‌نخورده ماند؛ " +
-        "لپ‌تاپ را با کابل به شبکه شرکت وصل کنید و دوباره «همگام‌سازی اکنون» را بزنید. " +
+        "لپ‌تاپ را به شبکه شرکت (وای‌فای یا کابل) وصل کنید و دوباره «همگام‌سازی اکنون» را بزنید. " +
         "The company network is not reachable (Mabna did not answer); the existing data is kept.";
 
     /// <summary>SQL error number of the failed connect, for logs only (never shown with server details).</summary>

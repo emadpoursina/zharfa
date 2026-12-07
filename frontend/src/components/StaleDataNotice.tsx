@@ -17,7 +17,7 @@ export function StaleDataNotice({ ageDays, staleAfterDays }: StaleDataNoticeProp
       داده‌ها قدیمی است: آخرین همگام‌سازی موفق{' '}
       {ageDays === null ? '' : <span className="font-semibold">{toPersianDigits(String(ageDays))} روز پیش</span>}{' '}
       بوده است (بیش از {toPersianDigits(String(staleAfterDays))} روز). گزارش‌ها همان نسخه همگام‌شده قبلی را نشان
-      می‌دهند. برای به‌روزرسانی، لپ‌تاپ را با کابل به شبکه شرکت وصل کنید و «همگام‌سازی اکنون» را بزنید.
+      می‌دهند. برای به‌روزرسانی، لپ‌تاپ را به شبکه شرکت (وای‌فای یا کابل) وصل کنید و «همگام‌سازی اکنون» را بزنید.
     </p>
   );
 }
