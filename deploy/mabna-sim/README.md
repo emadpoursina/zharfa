@@ -20,6 +20,9 @@ connects to any company server.
   compatibility level 150 (already done by `generated/00-database.sql`).
 - In `deploy/.env` set `MABNA_SIM_SA_PASSWORD` and `MABNA_SIM_RO_PASSWORD`
   (see `deploy/.env.example`; SQL Server complexity rules apply).
+- Optional: no `sqlcmd` on the host? Use the `sqlcmd` service below (sqlcmd 18,
+  `mssql-tools18`). `mcr.microsoft.com/mssql-tools18` is not a real image;
+  `deploy/mssql-tools/` builds the client from Microsoft's Ubuntu package feed.
 
 ## Start / stop / reset
 
@@ -47,6 +50,31 @@ are re-run, so `up` is idempotent; use `down -v` to rebuild.
 with `DENY INSERT, UPDATE, DELETE, ALTER, EXECUTE` (plus CREATE TABLE/VIEW/
 PROCEDURE), matching production rights (FR-03). Run the connector as
 `zharfa_ro`, never as `sa`.
+
+## sqlcmd 18 client container
+
+Windows hosts have no `sqlcmd` by default and Microsoft publishes no standalone
+`mssql-tools18` image (`mcr.microsoft.com/mssql-tools18` does not exist; the
+archived `mcr.microsoft.com/mssql-tools` is sqlcmd 13 on Ubuntu 16.04). The
+optional `sqlcmd` service builds `zharfa-mssql-tools18:latest` from
+`deploy/mssql-tools/Dockerfile` (Microsoft's `mssql-tools18` package on Ubuntu
+22.04, amd64 like the SQL Server image) and joins the simulator network:
+
+```bash
+docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools \
+  run --rm sqlcmd -S mabna-sim -U sa -C -Q "SELECT name FROM sys.databases"
+```
+
+- The sa password is passed from `deploy/.env` as `SQLCMDPASSWORD`; no `-P` needed.
+  `-C` trusts the container's self-signed certificate.
+- `run` starts the simulator first when it is not up (unless `--no-deps`).
+- Run generated scripts over stdin, e.g. the data-quality apply script above:
+  `run --rm -T sqlcmd -S mabna-sim -U sa -C -b -i /dev/stdin < …/dq-apply.sql`
+  (PowerShell has no `<`: `Get-Content …/dq-apply.sql | docker compose … run --rm -T sqlcmd -S mabna-sim -U sa -C -b -i /dev/stdin`).
+- To capture the schema on-site instead, add `--add-host host.docker.internal:host-gateway`
+  and use `-S host.docker.internal,1433` (read-only login, never `sa`).
+- Build/pull is dev-time only (`docker compose … build sqlcmd`); the Zharfa stack
+  never uses this image.
 
 ## Regenerate from a real schema capture
 
@@ -366,9 +394,15 @@ python3 deploy/mabna-sim/dq_bad_records.py --map deploy/mabna-sim/generated/purc
 
 # 2. Apply to the simulator only (sqlcmd -b stops at the first error; the password comes from the environment)
 sqlcmd -S 127.0.0.1,14330 -U sa -P "$MABNA_SIM_SA_PASSWORD" -b -i deploy/mabna-sim/generated/dq/dq-apply.sql
+#    no host sqlcmd? use the tools container instead (see "sqlcmd 18 client container"):
+#    docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools run --rm -T sqlcmd \
+#      -S mabna-sim -U sa -C -b -i /dev/stdin < deploy/mabna-sim/generated/dq/dq-apply.sql
 
 # 3. Revert to the baseline (removes every seeded row and drops the bookkeeping table)
 sqlcmd -S 127.0.0.1,14330 -U sa -P "$MABNA_SIM_SA_PASSWORD" -b -i deploy/mabna-sim/generated/dq/dq-revert.sql
+#    tools container:
+#    docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools run --rm -T sqlcmd \
+#      -S mabna-sim -U sa -C -b -i /dev/stdin < deploy/mabna-sim/generated/dq/dq-revert.sql
 ```
 
 The apply script ends with the manifest (`issue_type`, `seeded`). Expected seeded counts with the example map and every

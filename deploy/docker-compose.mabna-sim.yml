@@ -41,6 +41,24 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # Optional ad-hoc sqlcmd 18 client (Microsoft mssql-tools18). Microsoft
+  # publishes no standalone mssql-tools18 image, so deploy/mssql-tools/ builds
+  # a small one from Microsoft's Ubuntu package feed (dev tooling only).
+  #   docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools \
+  #     run --rm sqlcmd -S mabna-sim -U sa -C -Q "SELECT name FROM sys.databases"
+  # The sa password comes from deploy/.env via SQLCMDPASSWORD.
+  sqlcmd:
+    profiles: ["tools"]
+    build:
+      context: ./mssql-tools
+    image: zharfa-mssql-tools18:latest
+    platform: linux/amd64
+    depends_on:
+      mabna-sim:
+        condition: service_healthy
+    environment:
+      SQLCMDPASSWORD: ${MABNA_SIM_SA_PASSWORD:-}
+
   # One-shot: runs deploy/mabna-sim/generated/*.sql and init/*.sql in filename
   # order. Skips schema+seed when TotalSystem already exists (use `down -v`).
   mabna-sim-init:

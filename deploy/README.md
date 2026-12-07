@@ -177,6 +177,21 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-
 
 Never use this override against real Mabna or a production install.
 
+### sqlcmd 18 client (optional)
+
+Microsoft publishes no standalone `mssql-tools18` image (`mcr.microsoft.com/mssql-tools18`
+does not exist; the archived `mcr.microsoft.com/mssql-tools` is sqlcmd 13). The simulator
+compose builds `zharfa-mssql-tools18:latest` from `deploy/mssql-tools/Dockerfile`, pinned to
+the simulator network, for hosts without `sqlcmd`:
+
+```bash
+docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools run --rm sqlcmd \
+  -S mabna-sim -U sa -C -Q "SELECT name FROM sys.databases"
+```
+
+The password comes from `MABNA_SIM_SA_PASSWORD` (deploy/.env) via `SQLCMDPASSWORD`. See
+[`mabna-sim/README.md`](mabna-sim/README.md#sqlcmd-18-client-container). Dev tooling only.
+
 ### Configuration & environment variables
 
 All configuration is supplied via environment variables (`deploy/.env` or server env). `deploy/.env.example`
