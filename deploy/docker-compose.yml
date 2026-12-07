@@ -66,6 +66,7 @@ services:
       Sync__WeeklyFullLoadDay: ${Sync__WeeklyFullLoadDay:-}
       Sync__PageSize: ${Sync__PageSize:-}
       Sync__MaxRejectedRows: ${Sync__MaxRejectedRows:-}
+      Sync__StaleAfterDays: ${Sync__StaleAfterDays:-}
       # Data-quality earliest plausible document date (Jalali yyyy-mm-dd); blank = default 1390-01-01.
       DataQuality__EarliestJalaliDate: ${DataQuality__EarliestJalaliDate:-}
       # First-run production Admin (used only while no active Admin exists; never logged). Blank in demo installs.

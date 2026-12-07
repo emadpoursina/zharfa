@@ -33,6 +33,11 @@ public sealed class SystemStatusController(
     {
         var zone = SyncOptions.ResolveTimeZone(syncOptions.Value.TimeZone);
         var lastSucceededUtc = await LastSucceededAtUtcAsync(cancellationToken);
+        var staleAfterDays = syncOptions.Value.StaleAfterDays;
+        DateTimeOffset? lastSucceededAt = lastSucceededUtc is null
+            ? null
+            : new DateTimeOffset(DateTime.SpecifyKind(lastSucceededUtc.Value, DateTimeKind.Utc));
+        var now = DateTimeOffset.UtcNow;
 
         var nowLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone);
         var todayJalali = JalaliDate.FromDateTime(nowLocal);
@@ -45,6 +50,10 @@ public sealed class SystemStatusController(
             dataMode = dataMode.Mode,
             dataLabel = dataMode.DataLabel,
             lastSuccessfulSync = lastSucceededUtc is null ? null : Describe(lastSucceededUtc.Value, zone),
+            // PRD F1 AC7: every page shows a stale-data notice past the threshold (Sync__StaleAfterDays).
+            dataStale = SyncOptions.IsStale(lastSucceededAt, now, staleAfterDays),
+            dataAgeDays = lastSucceededAt is { } last ? (int)Math.Floor((now - last).TotalDays) : (int?)null,
+            staleAfterDays,
             role,
             roleLabel = Roles.Label(role),
             permissions = Permissions.All.Where(permission => granted.Contains(permission)).ToArray(),

@@ -184,6 +184,12 @@ export interface SystemStatus {
   dataMode: DataMode;
   dataLabel: DataLabel;
   lastSuccessfulSync: LastSuccessfulSync | null;
+  /** True when the last successful sync is older than staleAfterDays (PRD F1 AC7). */
+  dataStale: boolean;
+  /** Whole days since the last successful sync, or null when none succeeded. */
+  dataAgeDays: number | null;
+  /** Stale-data threshold in days (Sync__StaleAfterDays, default 35). */
+  staleAfterDays: number;
   /** The caller's role id, for example `purchasing`. */
   role: string;
   /** Persian label of the caller's role. */

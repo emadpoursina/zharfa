@@ -18,6 +18,7 @@ public sealed class SyncOptions
     public const string DefaultWeeklyFullLoadDay = "Friday";
     public const int DefaultPageSize = 5000;
     public const int DefaultMaxRejectedRows = 0;
+    public const int DefaultStaleAfterDays = 35;
 
     private string _nightlyTime = DefaultNightlyTime;
     private string _timeZone = DefaultTimeZone;
@@ -53,6 +54,12 @@ public sealed class SyncOptions
     /// <summary>Keyset page size when reading from Mabna (default 5000, must be &lt;= MabnaSource.MaxRows).</summary>
     public int PageSize { get; set; } = DefaultPageSize;
 
+    /// <summary>
+    /// Days after the last successful sync from which every page shows a stale-data notice
+    /// (<c>Sync__StaleAfterDays</c>, default 35; PRD F1 AC7). Must be at least 1.
+    /// </summary>
+    public int StaleAfterDays { get; set; } = DefaultStaleAfterDays;
+
     /// <summary>Maximum rejected rows tolerated before a sync run fails (default 0).</summary>
     public int MaxRejectedRows { get; set; } = DefaultMaxRejectedRows;
 
@@ -76,12 +83,28 @@ public sealed class SyncOptions
             WeeklyFullLoadDay = ConfigurationKeys.Get(configuration, "Sync__WeeklyFullLoadDay") ?? DefaultWeeklyFullLoadDay,
             PageSize = ConfigurationKeys.GetInt(configuration, "Sync__PageSize") ?? DefaultPageSize,
             MaxRejectedRows = ConfigurationKeys.GetInt(configuration, "Sync__MaxRejectedRows") ?? DefaultMaxRejectedRows,
+            StaleAfterDays = PositiveDays(ConfigurationKeys.GetInt(configuration, "Sync__StaleAfterDays")),
             FaultInjection = new SyncFaultInjectionOptions
             {
                 FailAfterTables = ConfigurationKeys.GetInt(configuration, "Sync__FaultInjection__FailAfterTables"),
             },
         };
     }
+
+    private static int PositiveDays(int? days) => days switch
+    {
+        null => DefaultStaleAfterDays,
+        >= 1 => days.Value,
+        _ => throw new InvalidOperationException(
+            "مقدار Sync__StaleAfterDays باید دست‌کم ۱ باشد. Sync__StaleAfterDays must be at least 1."),
+    };
+
+    /// <summary>
+    /// True when the last successful sync is older than <paramref name="staleAfterDays"/> days
+    /// (PRD F1 AC7). No successful sync is not "stale": the UI shows its own "no sync yet" notice.
+    /// </summary>
+    public static bool IsStale(DateTimeOffset? lastSucceededAt, DateTimeOffset now, int staleAfterDays) =>
+        lastSucceededAt is { } last && now - last > TimeSpan.FromDays(staleAfterDays);
 
     /// <summary>
     /// Resolves <see cref="TimeZone"/> to a system time zone. Throws

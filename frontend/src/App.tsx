@@ -3,6 +3,7 @@ import { ChangePassword } from './pages/ChangePassword';
 import { DataModeBadge } from './components/DataModeBadge';
 import { DemoDataBanner } from './components/DemoDataBanner';
 import { LastSyncIndicator } from './components/LastSyncIndicator';
+import { StaleDataNotice } from './components/StaleDataNotice';
 import { NoAccess } from './components/NoAccess';
 import { AuditLog } from './pages/AuditLog';
 import { DataQuality } from './pages/DataQuality';
@@ -343,6 +344,10 @@ function App() {
                   <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
                     وضعیت سامانه در دسترس نیست. صفحه را دوباره بارگذاری کنید.
                   </p>
+                )}
+
+                {status?.dataStale && (
+                  <StaleDataNotice ageDays={status.dataAgeDays} staleAfterDays={status.staleAfterDays} />
                 )}
 
                 {!status && !statusFailed && (

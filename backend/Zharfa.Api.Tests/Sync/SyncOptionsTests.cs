@@ -154,4 +154,25 @@ public class SyncOptionsTests
             () => SyncOptions.FromConfiguration(Config(("Sync__NightlyEnabled", "sometimes"))));
         Assert.Contains("Sync__NightlyEnabled", ex.Message);
     }
+
+    [Fact]
+    public void Stale_threshold_defaults_to_35_days_and_refuses_zero()
+    {
+        Assert.Equal(35, SyncOptions.FromConfiguration(Config()).StaleAfterDays);
+        Assert.Equal(10, SyncOptions.FromConfiguration(Config(("Sync__StaleAfterDays", "10"))).StaleAfterDays);
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => SyncOptions.FromConfiguration(Config(("Sync__StaleAfterDays", "0"))));
+        Assert.Contains("Sync__StaleAfterDays", ex.Message);
+    }
+
+    [Fact]
+    public void Data_is_stale_only_past_the_threshold_and_never_without_a_successful_sync()
+    {
+        var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+
+        Assert.False(SyncOptions.IsStale(null, now, 35));
+        Assert.False(SyncOptions.IsStale(now.AddDays(-35), now, 35));
+        Assert.True(SyncOptions.IsStale(now.AddDays(-35).AddMinutes(-1), now, 35));
+        Assert.True(SyncOptions.IsStale(now.AddDays(-40), now, 35));
+    }
 }
