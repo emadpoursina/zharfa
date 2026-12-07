@@ -183,7 +183,7 @@ documents every key with an empty value:
   * The local Ollama seam is an interface only (never implemented in Demo 1).
 - `INVENTORY_LOW_STOCK_THRESHOLD`: Optional threshold for low-stock inventory alerts (default `10`, one server-side threshold for all products).
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: PostgreSQL connection credentials.
-- `ZHARFA_PORT`: Published port for the reverse proxy (default `8080`).
+- `ZHARFA_PORT`: Published port for the reverse proxy (default `8080`). It is bound to `127.0.0.1` only, so no other machine on the network can connect (laptop install, PRD v3.1 F18).
 
 ## Migration & seed behavior
 
