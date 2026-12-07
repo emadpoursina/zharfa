@@ -173,7 +173,8 @@ public sealed record SyncRunRequest(
     TimeZoneInfo Zone,
     int PageSize,
     int MaxRejectedRows,
-    int? FailAfterTables);
+    int? FailAfterTables,
+    bool SourceUnreachable = false);
 
 public sealed record SyncRunResult(IReadOnlyList<SyncTableCounts> Tables);
 

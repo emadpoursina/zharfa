@@ -209,7 +209,8 @@ public class SyncSchedulingTests
         FakeStore store,
         FakeWorker worker,
         SyncRuntimeSettings? runtime = null,
-        int? faultAfter = null)
+        int? faultAfter = null,
+        Zharfa.Api.Backups.IDatabaseBackup? backup = null)
     {
         var options = new SyncOptions
         {
@@ -224,7 +225,83 @@ public class SyncSchedulingTests
             Options.Create(options),
             runtime ?? Runtime(),
             TimeProvider.System,
-            NullLogger<SyncCoordinator>.Instance);
+            NullLogger<SyncCoordinator>.Instance,
+            backup: backup);
+    }
+
+    // ---------------------------------------------------------------- pre-sync backup, unreachable source (Phase 7)
+
+    private sealed class FakeBackup(bool fail = false) : Zharfa.Api.Backups.IDatabaseBackup
+    {
+        public List<string> Reasons { get; } = new();
+
+        public bool IsEnabled => true;
+
+        public Task<Zharfa.Api.Backups.BackupFile> CreateAsync(string reason, CancellationToken cancellationToken)
+        {
+            Reasons.Add(reason);
+            if (fail)
+            {
+                throw new Zharfa.Api.Backups.BackupFailedException("dump failed");
+            }
+
+            return Task.FromResult(new Zharfa.Api.Backups.BackupFile("zharfa-20261207-120000-pre-sync.dump", 1234, DateTimeOffset.UtcNow));
+        }
+
+        public IReadOnlyList<Zharfa.Api.Backups.BackupFile> List() => [];
+    }
+
+    [Fact]
+    public async Task Every_run_takes_a_backup_first_and_logs_the_file()
+    {
+        var store = new FakeStore();
+        var worker = new FakeWorker(_ => Task.FromResult(new SyncRunResult([])));
+        var backup = new FakeBackup();
+        var coordinator = Coordinator(Ready(), store, worker, backup: backup);
+
+        await coordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+        await coordinator.WaitForActiveRunAsync();
+
+        Assert.Equal(["pre-sync"], backup.Reasons);
+        Assert.Single(worker.Requests);
+        var (_, finish, logs) = Assert.Single(store.Finished);
+        Assert.Equal(SyncVocabulary.StatusSucceeded, finish.Status);
+        Assert.Contains(logs, l => l.Message.Contains("zharfa-20261207-120000-pre-sync.dump"));
+    }
+
+    [Fact]
+    public async Task A_failed_backup_fails_the_run_before_any_read()
+    {
+        var store = new FakeStore();
+        var worker = new FakeWorker(_ => Task.FromResult(new SyncRunResult([])));
+        var coordinator = Coordinator(Ready(), store, worker, backup: new FakeBackup(fail: true));
+
+        await coordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+        await coordinator.WaitForActiveRunAsync();
+
+        Assert.Empty(worker.Requests);
+        var (_, finish, _) = Assert.Single(store.Finished);
+        Assert.Equal(SyncVocabulary.StatusFailed, finish.Status);
+        Assert.Contains("پشتیبان‌گیری پیش از همگام‌سازی ناموفق بود", finish.Error);
+    }
+
+    [Fact]
+    public async Task Off_the_company_network_the_run_fails_with_the_not_reachable_text_without_backup_or_read()
+    {
+        var store = new FakeStore();
+        var worker = new FakeWorker(_ => Task.FromResult(new SyncRunResult([])));
+        var backup = new FakeBackup();
+        var unreachable = Ready() with { SourceUnreachable = true };
+        var coordinator = Coordinator(unreachable, store, worker, backup: backup);
+
+        await coordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+        await coordinator.WaitForActiveRunAsync();
+
+        Assert.Empty(backup.Reasons);
+        Assert.Empty(worker.Requests);
+        var (_, finish, _) = Assert.Single(store.Finished);
+        Assert.Equal(SyncVocabulary.StatusFailed, finish.Status);
+        Assert.Contains("شبکه شرکت در دسترس نیست", finish.Error);
     }
 
     private static SyncJobRecord RunningJob(long id) =>

@@ -14,7 +14,8 @@ public class AuditActionsTests
         "auth.signin.succeeded", "auth.signin.failed", "auth.signout", "auth.locked", "auth.password_changed",
         "user.created", "user.role_changed", "user.deactivated", "user.reactivated", "user.password_reset",
         "user.unlocked", "report.opened", "report.printed", "access.denied", "audit.viewed",
-        "data_quality.viewed", "sync.requested", "sync.rejected", "provider.status.viewed",
+        "data_quality.viewed", "sync.requested", "sync.rejected", "backup.created", "backup.failed",
+        "provider.status.viewed",
         "reconciliation.run", "reconciliation.mismatch", "settings.ai_provider.changed",
         "ai.question", "report.exported", "saved_report.saved", "saved_report.replaced",
         "saved_report.opened", "saved_report.deleted",
@@ -33,7 +34,7 @@ public class AuditActionsTests
     {
         var codes = AuditActions.All.Select(entry => entry.Code).ToArray();
 
-        Assert.Equal(28, codes.Length);
+        Assert.Equal(30, codes.Length);
         Assert.Equal(ExpectedCodes.OrderBy(code => code), codes.OrderBy(code => code));
         Assert.Equal("پرسش از دستیار هوشمند", AuditActions.Label("ai.question"));
         Assert.Equal("خروجی اکسل", AuditActions.Label("report.exported"));

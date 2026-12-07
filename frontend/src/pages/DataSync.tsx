@@ -7,6 +7,7 @@ import {
   type SyncJobsResponse,
   type SyncJobTable,
 } from '../services/api';
+import { BackupPanel } from '../components/BackupPanel';
 import { faNum } from '../utils/format';
 import { toPersianDigits } from '../utils/jalali';
 
@@ -224,6 +225,8 @@ export function DataSync() {
           </div>
         )}
       </section>
+
+      <BackupPanel />
 
       <section className="bg-white border border-gray-200 rounded-xl p-6 shadow-xs space-y-4">
         <h3 className="text-base font-semibold text-gray-900">تاریخچه اجراها</h3>

@@ -73,15 +73,54 @@ services:
       Bootstrap__AdminUsername: ${Bootstrap__AdminUsername:-}
       Bootstrap__AdminPassword: ${Bootstrap__AdminPassword:-}
       Bootstrap__AdminPasswordFile: ${Bootstrap__AdminPasswordFile:-}
+      # Database backups (PRD F18 AC5): before each sync and on demand the API asks the `backup`
+      # service for a dump; both share the host folder mounted at /backups.
+      Backup__Directory: /backups
+      Backup__TimeoutSeconds: ${Backup__TimeoutSeconds:-}
       # Container clock in Tehran time, matching the default Sync__TimeZone (Asia/Tehran).
       TZ: Asia/Tehran
     volumes:
+      # Backup folder on the host, outside the database volume (ZHARFA_BACKUP_DIR; default deploy/backups, gitignored).
+      - type: bind
+        source: ${ZHARFA_BACKUP_DIR:-./backups}
+        target: /backups
+        bind:
+          create_host_path: true
       # Gitignored host folder with the purchasing source map and the allowlist; read-only in the container.
       # Its contents never enter git (deploy/mabna-config/* is ignored except .gitkeep).
       - type: bind
         source: ${ZHARFA_MABNA_CONFIG_DIR:-./mabna-config}
         target: /etc/zharfa/mabna
         read_only: true
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Backup agent (deploy/backup/backup-agent.sh) on the same PostgreSQL image as `db`, so pg_dump and
+  # pg_restore match the server. It answers the API's backup requests; restore with
+  # `zharfa.sh restore <file>` / `zharfa.ps1 restore <file>`. The script is copied with CRs stripped,
+  # so a Windows (CRLF) checkout still runs.
+  backup:
+    image: postgres:18-alpine
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-zharfa}
+      PGUSER: ${POSTGRES_USER:-zharfa}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      BACKUP_KEEP: ${BACKUP_KEEP:-10}
+      TZ: Asia/Tehran
+    volumes:
+      - type: bind
+        source: ${ZHARFA_BACKUP_DIR:-./backups}
+        target: /backups
+        bind:
+          create_host_path: true
+      - type: bind
+        source: ./backup/backup-agent.sh
+        target: /scripts/backup-agent.sh
+        read_only: true
+    command: ["sh", "-c", "tr -d '\\r' < /scripts/backup-agent.sh > /tmp/backup-agent.sh && exec sh /tmp/backup-agent.sh serve"]
     depends_on:
       db:
         condition: service_healthy

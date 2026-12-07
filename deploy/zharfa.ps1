@@ -6,6 +6,9 @@
 #   .\deploy\zharfa.ps1 status    show container status
 #   .\deploy\zharfa.ps1 logs      follow API logs (Ctrl+C to stop)
 #   .\deploy\zharfa.ps1 reset     stop AND delete the database (asks first)
+#   .\deploy\zharfa.ps1 backup    back up the database now (file in ZHARFA_BACKUP_DIR)
+#   .\deploy\zharfa.ps1 backups   list backup files, newest first
+#   .\deploy\zharfa.ps1 restore <file>  restore a backup (asks first; backs up the current data before)
 #
 # In demo mode, up/restart also start the Mabna simulator (when present) and
 # include docker-compose.purchasing-dev.yml so purchasing KPIs have a source map.
@@ -14,8 +17,9 @@
 #   powershell -ExecutionPolicy Bypass -File .\deploy\zharfa.ps1 up
 
 param(
-    [ValidateSet('up', 'down', 'restart', 'status', 'logs', 'reset')]
-    [string]$Command = 'up'
+    [ValidateSet('up', 'down', 'restart', 'status', 'logs', 'reset', 'backup', 'backups', 'restore')]
+    [string]$Command = 'up',
+    [string]$File = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -143,6 +147,40 @@ switch ($Command) {
             Write-Host "Database removed. Run '.\deploy\zharfa.ps1 up' to start fresh."
         } else {
             Write-Host 'Cancelled.'
+        }
+    }
+    'backup' {
+        Assert-EnvFile
+        $files = Get-ComposeFiles -Mode (Get-EnvDataMode)
+        Invoke-Compose -ComposeFiles $files exec -T backup sh /tmp/backup-agent.sh once manual
+    }
+    'backups' {
+        Assert-EnvFile
+        $files = Get-ComposeFiles -Mode (Get-EnvDataMode)
+        Invoke-Compose -ComposeFiles $files exec -T backup sh /tmp/backup-agent.sh list
+    }
+    'restore' {
+        Assert-EnvFile
+        if (-not $File) {
+            Write-Error "Usage: .\deploy\zharfa.ps1 restore <zharfa-....dump>   (see: .\deploy\zharfa.ps1 backups)"
+        }
+        $files = Get-ComposeFiles -Mode (Get-EnvDataMode)
+        $answer = Read-Host "This replaces the Zharfa database with $File. Type 'yes' to continue"
+        if ($answer -ne 'yes') {
+            Write-Host 'Cancelled.'
+            return
+        }
+        Write-Host 'Backing up the current data first…'
+        Invoke-Compose -ComposeFiles $files exec -T backup sh /tmp/backup-agent.sh once pre-restore
+        Invoke-Compose -ComposeFiles $files stop api
+        try {
+            Invoke-Compose -ComposeFiles $files exec -T backup sh /tmp/backup-agent.sh restore $File
+            Write-Host "Restored $File."
+        } catch {
+            Write-Host 'Restore failed; the database was left as it was (single transaction).'
+            throw
+        } finally {
+            Invoke-Compose -ComposeFiles $files start api
         }
     }
 }

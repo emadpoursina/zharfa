@@ -7,6 +7,9 @@
 #   ./deploy/zharfa.sh status   show container status
 #   ./deploy/zharfa.sh logs     follow API logs (Ctrl+C to stop)
 #   ./deploy/zharfa.sh reset    stop AND delete the database (asks first)
+#   ./deploy/zharfa.sh backup   back up the database now (file in ZHARFA_BACKUP_DIR)
+#   ./deploy/zharfa.sh backups  list backup files, newest first
+#   ./deploy/zharfa.sh restore <file>  restore a backup (asks first; backs up the current data before)
 #
 # In demo mode, up/restart also start the Mabna simulator (when present) and
 # include docker-compose.purchasing-dev.yml so purchasing KPIs have a source map.
@@ -125,8 +128,46 @@ case "${1:-up}" in
       echo "Cancelled."
     fi
     ;;
+  backup)
+    require_env
+    mode="$(env_data_mode)"
+    compose_files "$mode"
+    compose exec -T backup sh /tmp/backup-agent.sh once manual
+    ;;
+  backups)
+    require_env
+    mode="$(env_data_mode)"
+    compose_files "$mode"
+    compose exec -T backup sh /tmp/backup-agent.sh list
+    ;;
+  restore)
+    require_env
+    file="${2:-}"
+    if [ -z "$file" ]; then
+      echo "Usage: $0 restore <zharfa-....dump>   (see: $0 backups)" >&2
+      exit 1
+    fi
+    mode="$(env_data_mode)"
+    compose_files "$mode"
+    read -r -p "This replaces the Zharfa database with $file. Type 'yes' to continue: " answer
+    if [ "$answer" != "yes" ]; then
+      echo "Cancelled."
+      exit 0
+    fi
+    echo "Backing up the current data first…"
+    compose exec -T backup sh /tmp/backup-agent.sh once pre-restore
+    compose stop api
+    if compose exec -T backup sh /tmp/backup-agent.sh restore "$file"; then
+      compose start api
+      echo "Restored $file."
+    else
+      compose start api
+      echo "Restore failed; the database was left as it was (single transaction)." >&2
+      exit 1
+    fi
+    ;;
   *)
-    echo "Usage: $0 {up|down|restart|status|logs|reset}" >&2
+    echo "Usage: $0 {up|down|restart|status|logs|reset|backup|backups|restore <file>}" >&2
     exit 1
     ;;
 esac

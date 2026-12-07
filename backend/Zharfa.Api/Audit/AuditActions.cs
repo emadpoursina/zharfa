@@ -26,6 +26,8 @@ public static class AuditActions
     public const string DataQualityViewed = "data_quality.viewed";
     public const string SyncRequested = "sync.requested";
     public const string SyncRejected = "sync.rejected";
+    public const string BackupCreated = "backup.created";
+    public const string BackupFailed = "backup.failed";
     public const string ProviderStatusViewed = "provider.status.viewed";
     public const string ReconciliationRun = "reconciliation.run";
     public const string ReconciliationMismatch = "reconciliation.mismatch";
@@ -58,6 +60,8 @@ public static class AuditActions
         (DataQualityViewed, "مشاهده کیفیت داده"),
         (SyncRequested, "درخواست همگام‌سازی"),
         (SyncRejected, "رد درخواست همگام‌سازی"),
+        (BackupCreated, "پشتیبان‌گیری از پایگاه داده"),
+        (BackupFailed, "پشتیبان‌گیری ناموفق"),
         (ProviderStatusViewed, "مشاهده وضعیت ارائه‌دهنده هوش مصنوعی"),
         (ReconciliationRun, "اجرای تطبیق"),
         (ReconciliationMismatch, "عدم تطابق در تطبیق"),

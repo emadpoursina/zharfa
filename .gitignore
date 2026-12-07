@@ -49,3 +49,6 @@ deploy/mabna-sim/generated/*
 # Real Mabna source map and allowlist mounted read-only into the API container (spec 003, FR-005)
 deploy/mabna-config/*
 !deploy/mabna-config/.gitkeep
+
+# Database backups (deploy/backup; default ZHARFA_BACKUP_DIR). Dumps hold the install data.
+deploy/backups/

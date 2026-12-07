@@ -52,7 +52,8 @@ public sealed class SyncCoordinator(
     SyncRuntimeSettings runtime,
     TimeProvider clock,
     ILogger<SyncCoordinator> logger,
-    IDataQualityValidator? dataQuality = null)
+    IDataQualityValidator? dataQuality = null,
+    Zharfa.Api.Backups.IDatabaseBackup? backup = null)
 {
     private readonly object _gate = new();
     private Task _active = Task.CompletedTask;
@@ -115,7 +116,8 @@ public sealed class SyncCoordinator(
             runtime.Zone,
             options.Value.PageSize,
             options.Value.MaxRejectedRows,
-            faultAfter);
+            faultAfter,
+            check.SourceUnreachable);
 
         var job = new SyncJobRecord(
             start.JobId, trigger, mode, SyncVocabulary.StatusRunning, requestedBy, now, null, null, null, null, []);
@@ -172,9 +174,23 @@ public sealed class SyncCoordinator(
         {
             try
             {
+                // Off the company network: fail at once with the "not reachable" text, before any backup.
+                if (request.SourceUnreachable)
+                {
+                    throw new MabnaSourceUnreachableException();
+                }
+
+                // PRD F18 AC5: back up the Zharfa database before each run; no backup, no run.
+                var backupLog = await BackupBeforeRunAsync(request.JobId);
+
                 var result = await worker.RunAsync(request, CancellationToken.None);
-                await FinishAsync(request.JobId, SyncVocabulary.StatusSucceeded, stopwatch, null,
-                    LogsFor(result.Tables, null));
+                var logs = LogsFor(result.Tables, null).ToList();
+                if (backupLog is not null)
+                {
+                    logs.Insert(0, backupLog);
+                }
+
+                await FinishAsync(request.JobId, SyncVocabulary.StatusSucceeded, stopwatch, null, logs);
                 logger.LogInformation("Purchasing sync job {JobId} succeeded in {ElapsedMs} ms.",
                     request.JobId, stopwatch.ElapsedMilliseconds);
                 await CheckDataQualityAsync(request.JobId);
@@ -198,6 +214,22 @@ public sealed class SyncCoordinator(
         {
             await runLock.DisposeAsync();
         }
+    }
+
+    /// <summary>
+    /// Pre-sync backup (PRD F18 AC5). Returns the log line naming the file, or null when backups are not
+    /// configured (development without the backup service). A failure throws and the run does not start.
+    /// </summary>
+    private async Task<SyncLogEntry?> BackupBeforeRunAsync(long jobId)
+    {
+        if (backup is not { IsEnabled: true })
+        {
+            return null;
+        }
+
+        var file = await backup.CreateAsync("pre-sync", CancellationToken.None);
+        logger.LogInformation("Pre-sync backup for job {JobId}: {File} ({Bytes} bytes).", jobId, file.Name, file.SizeBytes);
+        return new SyncLogEntry(SyncVocabulary.LevelInfo, $"pre-sync backup: {file.Name}");
     }
 
     /// <summary>

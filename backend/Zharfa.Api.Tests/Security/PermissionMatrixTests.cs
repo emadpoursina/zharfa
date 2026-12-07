@@ -89,6 +89,8 @@ public class PermissionMatrixTests
         ["SyncAdminController.Run"] = [Permissions.Admin],
         ["SyncAdminController.Jobs"] = [Permissions.Admin],
         ["SyncAdminController.Job"] = [Permissions.Admin],
+        ["BackupsAdminController.List"] = [Permissions.Admin],
+        ["BackupsAdminController.Create"] = [Permissions.Admin],
         ["UsersAdminController.GetRoles"] = [Permissions.Admin],
         ["UsersAdminController.ListUsers"] = [Permissions.Admin],
         ["UsersAdminController.CreateUser"] = [Permissions.Admin],

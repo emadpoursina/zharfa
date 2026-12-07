@@ -18,7 +18,8 @@ public sealed record SyncPreflightResult(
     IReadOnlyList<string> MapProblems,
     string? RefusalReason,
     string? RefusalMessage,
-    SourceMap? Map)
+    SourceMap? Map,
+    bool SourceUnreachable = false)
 {
     public bool Refused => RefusalReason is not null;
 }
@@ -79,10 +80,15 @@ public sealed class SyncPreflight(
                     "حساب خواندنی Mabna دسترسی نوشتن دارد؛ همگام‌سازی متوقف شد. " +
                     "The Mabna login can write; sync refused.");
             }
+            catch (MabnaSourceUnreachableException)
+            {
+                // Off the company network: the run starts and records its failure with the "company
+                // network not reachable" text at once (no backup, no read); the synced copy is kept.
+                return new SyncPreflightResult(true, true, problems, null, null, load.Map, SourceUnreachable: true);
+            }
             catch (MabnaSourceUnavailableException)
             {
-                // Unreachable server (off the company network): the run starts and records its own
-                // failure with the "company network not reachable" text; the synced copy is kept.
+                // Other source failure: the run starts and records its own failure.
             }
         }
 

@@ -47,6 +47,8 @@ public static class PurchasingSyncServiceCollectionExtensions
         services.AddSingleton<ISyncRunWorker, SyncRunner>();
         services.AddSingleton<ISyncPreflight, SyncPreflight>();
         services.AddSingleton<IDataQualityValidator, DataQualityValidator>();
+        services.AddSingleton(Zharfa.Api.Backups.BackupOptions.FromConfiguration(configuration));
+        services.AddSingleton<Zharfa.Api.Backups.IDatabaseBackup, Zharfa.Api.Backups.FolderRequestBackup>();
         services.AddSingleton<SyncCoordinator>();
         if (syncOptions.NightlyEnabled)
         {

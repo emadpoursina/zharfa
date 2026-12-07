@@ -338,6 +338,24 @@ export function runSyncNow(): Promise<{ job: SyncJob }> {
   return apiPost<{ job: SyncJob }>('/api/admin/sync/run');
 }
 
+/** One database backup file (PRD F18 AC5). */
+export interface BackupFileView {
+  name: string;
+  sizeBytes: number;
+  createdAt: string;
+  createdAtJalali: string;
+}
+
+/** GET /api/admin/backups (Admin only): whether backups are configured and the files, newest first. */
+export function getBackups(): Promise<{ configured: boolean; files: BackupFileView[] }> {
+  return apiGet<{ configured: boolean; files: BackupFileView[] }>('/api/admin/backups');
+}
+
+/** POST /api/admin/backups (Admin only): 201 with the new file, 503 when it cannot be made. */
+export function createBackup(): Promise<{ file: BackupFileView }> {
+  return apiPost<{ file: BackupFileView }>('/api/admin/backups');
+}
+
 // ---------------------------------------------------------------------------
 // Vendor and purchasing reports (spec 004, contracts/api.md). Same conventions:
 // exact decimal strings in Rial, null = unavailable (listed in `unavailable`),

@@ -113,6 +113,9 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         SyncFaultInjectedException => RedactionHelper.Scrub(ex.Message),
         MabnaSourceUnavailableException => RedactionHelper.Scrub(ex.Message),
         MabnaAccessDeniedException => "دسترسی به منبع مجاز نیست. Source access refused.",
+        Zharfa.Api.Backups.BackupFailedException =>
+            "پشتیبان‌گیری پیش از همگام‌سازی ناموفق بود؛ همگام‌سازی انجام نشد و داده‌ها دست‌نخورده ماند. " +
+            RedactionHelper.Scrub(ex.Message),
         OperationCanceledException => "همگام‌سازی لغو شد. Sync was cancelled.",
         Npgsql.NpgsqlException or Npgsql.PostgresException =>
             $"خطای پایگاه داده در همگام‌سازی ({ex.GetType().Name}). Database error during sync.",
