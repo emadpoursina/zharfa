@@ -111,6 +111,20 @@ public sealed class MabnaReadOnlyGate(
         }
     }
 
+    /// <summary>
+    /// Opens (and closes) one connection to prove the server answers now. The read-only result is cached
+    /// for the process, so without this a run on a warm API would only learn it is off the company network
+    /// at its first read, after the pre-sync backup. Throws <see cref="MabnaSourceUnreachableException"/>
+    /// when the server cannot be reached within <paramref name="timeout"/>; other failures propagate.
+    /// </summary>
+    public async Task EnsureReachableAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(timeout);
+        await using var connection = connections.Create();
+        await MabnaConnectivity.OpenAsync(connection, limit.Token, cancellationToken);
+    }
+
     private async Task<MabnaGateState> CheckAsync(CancellationToken cancellationToken)
     {
         if (!_options.VerifyReadOnlyLogin)

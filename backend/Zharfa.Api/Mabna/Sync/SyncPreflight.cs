@@ -73,6 +73,7 @@ public sealed class SyncPreflight(
             try
             {
                 await gate.EnsureReadAllowedAsync(cancellationToken);
+                await ProbeReachableAsync(cancellationToken);
             }
             catch (MabnaSourceUnavailableException) when (gate.State == MabnaGateState.WritableBlocked)
             {
@@ -97,4 +98,24 @@ public sealed class SyncPreflight(
 
     private static SyncPreflightResult Refuse(bool configured, IReadOnlyList<string> problems, string reason, string message) =>
         new(configured, false, problems, reason, message, null);
+
+    /// <summary>Connect-only check before a run; only "unreachable" is reported, anything else the run records itself.</summary>
+    private async Task ProbeReachableAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await gate.EnsureReachableAsync(ReachTimeout, cancellationToken);
+        }
+        catch (MabnaSourceUnreachableException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Login error or another failure: the server answered (or the cause is not the network);
+            // the run starts and records its own failure.
+        }
+    }
+
+    private static readonly TimeSpan ReachTimeout = TimeSpan.FromSeconds(20);
 }

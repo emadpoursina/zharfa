@@ -85,7 +85,27 @@ public class SourceMapGuardTests
         Assert.IsType<SyncStarted>(outcome);
         Assert.Single(store.Started);
         Assert.Single(worker.Requests);
-        Assert.Equal(0, factory.Opens);
+        // One connect-only reachability probe before the run (no read); the fake worker reads nothing.
+        Assert.Equal(1, factory.Opens);
+        Assert.False(worker.Requests[0].SourceUnreachable);
+    }
+
+    [Fact]
+    public async Task Unreachable_source_is_caught_before_the_run_even_after_the_login_check_passed()
+    {
+        // VerifyReadOnlyLogin=false stands in for a gate that already passed earlier in the process:
+        // the probe must still notice that the server does not answer now (laptop off the company network).
+        using var map = new TempMap(ExampleJson());
+        var factory = new CountingConnectionFactory(unreachable: true);
+        var (coordinator, store, worker) = Build(map.FilePath, factory);
+
+        var outcome = await coordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+        await coordinator.WaitForActiveRunAsync();
+
+        Assert.IsType<SyncStarted>(outcome);
+        Assert.Equal(1, factory.Opens);
+        Assert.Empty(worker.Requests);
+        Assert.Contains("شبکه شرکت در دسترس نیست", store.Finished.Single().Error);
     }
 
     // ---------------------------------------------------------------- helpers
@@ -169,9 +189,12 @@ public class SourceMapGuardTests
     /// <summary>Counts connection attempts. Creating a connection is the only way the connector reaches the source.</summary>
     private sealed class CountingConnectionFactory : MabnaConnectionFactory
     {
-        public CountingConnectionFactory()
+        private readonly bool _unreachable;
+
+        public CountingConnectionFactory(bool unreachable = false)
             : base(Options.Create(new MabnaSourceOptions { ConnectionString = "Server=unused.invalid;Database=unused;Integrated Security=true" }))
         {
+            _unreachable = unreachable;
         }
 
         public int Opens { get; private set; }
@@ -179,6 +202,11 @@ public class SourceMapGuardTests
         public override Microsoft.Data.SqlClient.SqlConnection Create()
         {
             Opens++;
+            if (_unreachable)
+            {
+                throw new MabnaSourceUnreachableException();
+            }
+
             throw new InvalidOperationException("unit test: the source is never contacted");
         }
     }
@@ -192,6 +220,8 @@ public class SourceMapGuardTests
     {
         public List<NewSyncJob> Started { get; } = new();
 
+        public List<SyncJobFinish> Finished { get; } = new();
+
         public Task<SyncStartOutcome> StartAsync(NewSyncJob job, CancellationToken cancellationToken)
         {
             Started.Add(job);
@@ -201,8 +231,11 @@ public class SourceMapGuardTests
         public Task<SyncJobRecord> RecordSkippedAsync(NewSyncJob job, string skipReason, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("not used in these tests");
 
-        public Task FinishAsync(long jobId, SyncJobFinish finish, IReadOnlyList<SyncLogEntry> logs, CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+        public Task FinishAsync(long jobId, SyncJobFinish finish, IReadOnlyList<SyncLogEntry> logs, CancellationToken cancellationToken)
+        {
+            Finished.Add(finish);
+            return Task.CompletedTask;
+        }
 
         public Task<SyncJobRecord?> GetRunningAsync(CancellationToken cancellationToken) => Task.FromResult<SyncJobRecord?>(null);
 
