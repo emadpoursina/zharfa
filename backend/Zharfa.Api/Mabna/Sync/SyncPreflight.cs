@@ -81,7 +81,8 @@ public sealed class SyncPreflight(
             }
             catch (MabnaSourceUnavailableException)
             {
-                // Unreachable server: the run starts and records its own failure.
+                // Unreachable server (off the company network): the run starts and records its own
+                // failure with the "company network not reachable" text; the synced copy is kept.
             }
         }
 

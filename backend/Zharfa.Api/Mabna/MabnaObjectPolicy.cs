@@ -181,4 +181,55 @@ public sealed class MabnaObjectPolicy
 public sealed class MabnaAccessDeniedException(string message) : Exception(message);
 
 /// <summary>Thrown when the connector is disabled, blocked by the read-only check, or the server is unreachable.</summary>
-public sealed class MabnaSourceUnavailableException(string message) : Exception(message);
+public class MabnaSourceUnavailableException(string message) : Exception(message);
+
+/// <summary>
+/// The connection to Mabna could not be opened (no route, refused, DNS, connect timeout): on the laptop
+/// install this means the laptop is not on the company network (PRD F1 AC6). The message is the
+/// Admin-visible bilingual text; it names no host, login or connection string. Login errors are not
+/// this exception: a wrong password is not a network problem.
+/// </summary>
+public sealed class MabnaSourceUnreachableException(int? sqlErrorNumber = null) : MabnaSourceUnavailableException(Text)
+{
+    public const string Text =
+        "شبکه شرکت در دسترس نیست: سرور مبنا پاسخ نداد. داده‌های قبلی دست‌نخورده ماند؛ " +
+        "لپ‌تاپ را با کابل به شبکه شرکت وصل کنید و دوباره «همگام‌سازی اکنون» را بزنید. " +
+        "The company network is not reachable (Mabna did not answer); the existing data is kept.";
+
+    /// <summary>SQL error number of the failed connect, for logs only (never shown with server details).</summary>
+    public int? SqlErrorNumber { get; } = sqlErrorNumber;
+}
+
+/// <summary>Opens Mabna connections and tells a network failure apart from a login failure.</summary>
+public static class MabnaConnectivity
+{
+    /// <summary>Login/database-access errors: the server answered, so the network is fine.</summary>
+    private static readonly HashSet<int> LoginErrors = [18456, 18452, 18486, 18487, 18488, 4060, 4064];
+
+    /// <summary>True when a connect failure means the server could not be reached.</summary>
+    public static bool IsUnreachable(int sqlErrorNumber) => !LoginErrors.Contains(sqlErrorNumber);
+
+    /// <summary>
+    /// Opens the connection; a connect failure that is not a login error becomes
+    /// <see cref="MabnaSourceUnreachableException"/>, and so does a connect that outlives
+    /// <paramref name="cancellationToken"/> while <paramref name="callerToken"/> is still live (a timeout).
+    /// </summary>
+    public static async Task OpenAsync(
+        Microsoft.Data.SqlClient.SqlConnection connection,
+        CancellationToken cancellationToken,
+        CancellationToken callerToken = default)
+    {
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (IsUnreachable(ex.Number))
+        {
+            throw new MabnaSourceUnreachableException(ex.Number);
+        }
+        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested && cancellationToken.IsCancellationRequested)
+        {
+            throw new MabnaSourceUnreachableException();
+        }
+    }
+}

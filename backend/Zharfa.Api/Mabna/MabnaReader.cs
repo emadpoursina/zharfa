@@ -80,7 +80,7 @@ public sealed class MabnaReader(
         try
         {
             await using var connection = connections.Create();
-            await connection.OpenAsync(token);
+            await MabnaConnectivity.OpenAsync(connection, token, cancellationToken);
 
             await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
             try
@@ -132,6 +132,11 @@ public sealed class MabnaReader(
                 // Always roll back — reads never commit anything.
                 await tx.RollbackAsync(CancellationToken.None);
             }
+        }
+        catch (MabnaSourceUnreachableException ex)
+        {
+            logger.LogWarning("Mabna read {Object}: server not reachable (SQL error {Number}).", objectName.ToString(), ex.SqlErrorNumber);
+            throw;
         }
         catch (SqlException ex)
         {

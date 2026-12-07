@@ -125,7 +125,7 @@ public sealed class MabnaReadOnlyGate(
         try
         {
             await using var connection = connections.Create();
-            await connection.OpenAsync(cancellationToken);
+            await MabnaConnectivity.OpenAsync(connection, cancellationToken);
 
             // Probes also run in an always-rolled-back transaction, like reads.
             await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
@@ -169,6 +169,11 @@ public sealed class MabnaReadOnlyGate(
             {
                 await tx.RollbackAsync(CancellationToken.None);
             }
+        }
+        catch (MabnaSourceUnreachableException ex)
+        {
+            logger.LogWarning("Mabna read-only check could not connect (SQL error {Number}); will retry on next read.", ex.SqlErrorNumber);
+            throw;
         }
         catch (SqlException ex)
         {
