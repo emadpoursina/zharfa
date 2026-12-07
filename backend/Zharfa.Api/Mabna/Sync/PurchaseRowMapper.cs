@@ -1,6 +1,7 @@
 namespace Zharfa.Api.Mabna.Sync;
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using Zharfa.Api.Analytics;
 
@@ -99,19 +100,19 @@ public sealed class PurchaseRowMapper(PurchaseMapping mapping)
     public MappedRow<LineRecord> MapLine(SourceRow row)
     {
         var line = _mapping.Line;
-        var key = KeyText(row.Get(line.Key));
+        var key = KeyOf(row, line.KeyColumns);
         if (key is null)
         {
             return Reject<LineRecord>(KeyMissing);
         }
 
-        var documentKey = KeyText(row.Get(line.DocumentKey));
+        var documentKey = KeyOf(row, line.DocumentKey);
         if (documentKey is null)
         {
             return Reject<LineRecord>(DocumentKeyMissing);
         }
 
-        if (!TryDecimal(row.Get(line.Gross), out var gross))
+        if (!TryProduct(row, line.Gross, out var gross))
         {
             return Reject<LineRecord>(AmountInvalid);
         }
@@ -165,7 +166,7 @@ public sealed class PurchaseRowMapper(PurchaseMapping mapping)
 
     private MappedRow<MasterRecord> MapMaster(SourceRow row, MasterSource source)
     {
-        var key = KeyText(row.Get(source.Key));
+        var key = KeyOf(row, source.KeyColumns);
         if (key is null)
         {
             return Reject<MasterRecord>(KeyMissing);
@@ -183,7 +184,7 @@ public sealed class PurchaseRowMapper(PurchaseMapping mapping)
 
     private MappedRow<DocumentRecord> MapDocument(SourceRow row, string docType, DocumentSource source)
     {
-        var key = KeyText(row.Get(source.Key));
+        var key = KeyOf(row, source.KeyColumns);
         if (key is null)
         {
             return Reject<DocumentRecord>(KeyMissing);
@@ -237,6 +238,69 @@ public sealed class PurchaseRowMapper(PurchaseMapping mapping)
 
     /// <summary>Source key as text: trimmed; integral numbers without a fraction; byte arrays as hex. Null when empty.</summary>
     public static string? KeyText(object? value) => TextOrNull(value);
+
+    /// <summary>
+    /// Source key of a row: the single column's <see cref="KeyText"/>, or for a composite key the parts
+    /// joined with <see cref="SourceMap.KeySeparator"/> (e.g. <c>1404|31|1250</c>). Null when any part is empty,
+    /// so a partial key never matches another row. A single-column key gives the same text as before.
+    /// </summary>
+    public static string? KeyOf(SourceRow row, IReadOnlyList<string> columns)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(columns);
+        if (columns.Count == 1)
+        {
+            return KeyText(row.Get(columns[0]));
+        }
+
+        var parts = new string[columns.Count];
+        for (var i = 0; i < columns.Count; i++)
+        {
+            var part = KeyText(row.Get(columns[i]));
+            if (part is null)
+            {
+                return null;
+            }
+
+            parts[i] = part;
+        }
+
+        return parts.Length == 0 ? null : string.Join(SourceMap.KeySeparator, parts);
+    }
+
+    /// <summary>
+    /// Amount of a row: one column's decimal value, or the product of the <c>multiply</c> factors
+    /// (e.g. quantity × price). False when any factor is missing or not a number.
+    /// </summary>
+    public static bool TryProduct(SourceRow row, IReadOnlyList<string> columns, out decimal result)
+    {
+        result = 0;
+        if (columns.Count == 0)
+        {
+            return false;
+        }
+
+        decimal product = 1;
+        foreach (var column in columns)
+        {
+            if (!TryDecimal(row.Get(column), out var factor))
+            {
+                return false;
+            }
+
+            try
+            {
+                product = checked(product * factor);
+            }
+            catch (OverflowException)
+            {
+                return false;
+            }
+        }
+
+        result = product;
+        return true;
+    }
 
     /// <summary>Text value: trimmed string, or the invariant text of a number or byte array. Null when empty.</summary>
     public static string? TextOrNull(object? value)

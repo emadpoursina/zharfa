@@ -159,7 +159,7 @@ public static class MetricAvailability
         Reason(entity?.Object, entity?.Status, isProduction);
 
     private static string? FieldReason(SourceMapField? field, bool isProduction) =>
-        Reason(field?.Column, field?.Status, isProduction);
+        Reason(field is { HasColumns: true } ? "mapped" : null, field?.Status, isProduction);
 
     /// <summary>
     /// The cancelled rule (<c>rule</c> = column with a column and value, or zeroHeader) must be

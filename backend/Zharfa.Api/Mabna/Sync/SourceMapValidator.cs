@@ -177,13 +177,69 @@ public static class SourceMapValidator
                     $"نام ستون تغییر '{entity.Change.Column}' در {entityName} نامعتبر است. Invalid change column identifier."));
             }
 
-            foreach (var (_, field) in NamedFields(entity))
+            foreach (var (fieldName, field) in NamedFields(entity))
             {
                 if (field?.Column is not null && !MabnaObjectPolicy.IsValidIdentifier(field.Column))
                 {
                     problems.Add(new SourceMapProblem("column-invalid",
                         $"نام ستون '{field.Column}' در {entityName} نامعتبر است. Invalid column identifier."));
                 }
+
+                foreach (var listed in ListedColumns(field))
+                {
+                    if (!MabnaObjectPolicy.IsValidIdentifier(listed))
+                    {
+                        problems.Add(new SourceMapProblem("column-invalid",
+                            $"نام ستون '{listed}' در {entityName}.{fieldName} نامعتبر است. Invalid column identifier."));
+                    }
+                }
+
+                // Composite columns: key and documentKey only. multiply: purchaseLine.grossAmount only.
+                if (field?.Columns is { Count: > 0 } && fieldName is not ("key" or "documentKey"))
+                {
+                    problems.Add(new SourceMapProblem("columns-not-allowed",
+                        $"columns فقط برای key و documentKey مجاز است ({entityName}.{fieldName}). " +
+                        "A column list is allowed on key and documentKey only."));
+                }
+
+                if (field is SourceMapAmountField { Multiply.Count: > 0 } &&
+                    !(entityName == "purchaseLine" && fieldName == "grossAmount"))
+                {
+                    problems.Add(new SourceMapProblem("multiply-not-allowed",
+                        $"multiply فقط برای purchaseLine.grossAmount مجاز است ({entityName}.{fieldName}). " +
+                        "multiply is allowed on purchaseLine.grossAmount only."));
+                }
+            }
+
+            if (entity.GrossAmount is { Multiply: { Count: > 0 } multiply } && multiply.Count < 2)
+            {
+                problems.Add(new SourceMapProblem("multiply-invalid",
+                    $"multiply در {entityName}.grossAmount باید دست‌کم دو ستون داشته باشد. " +
+                    "grossAmount.multiply needs at least two columns."));
+            }
+
+            // Composite key: keyset paging needs one unique, non-null column (e.g. rowguid).
+            var compositeKey = entity.Key?.ColumnList.Count > 1;
+            if (compositeKey && entity.PageColumn?.HasColumns != true)
+            {
+                problems.Add(new SourceMapProblem("page-column-missing",
+                    $"کلید {entityName} چندستونی است و pageColumn (ستون یکتا مثل rowguid) لازم دارد. " +
+                    "A composite key requires pageColumn (a unique, non-null column such as rowguid)."));
+            }
+
+            if (entity.PageColumn?.Columns is { Count: > 0 })
+            {
+                problems.Add(new SourceMapProblem("columns-not-allowed",
+                    $"pageColumn در {entityName} باید یک ستون باشد. pageColumn must be a single column."));
+            }
+
+            if (compositeKey &&
+                string.Equals(entity.Change?.Strategy, "idWatermark", StringComparison.Ordinal) &&
+                string.IsNullOrWhiteSpace(entity.Change?.Column))
+            {
+                problems.Add(new SourceMapProblem("change-column-missing",
+                    $"idWatermark با کلید چندستونی در {entityName} به change.column عددی نیاز دارد. " +
+                    "idWatermark with a composite key requires a numeric change.column."));
             }
             if (entity.Cancelled?.Column is not null &&
                 !MabnaObjectPolicy.IsValidIdentifier(entity.Cancelled.Column))
@@ -196,10 +252,24 @@ public static class SourceMapValidator
         // Rule 6: line linkage.
         var invoice = map.PurchaseInvoice;
         var line = map.PurchaseLine;
-        if (line is not null && string.IsNullOrWhiteSpace(line.DocumentKey?.Column))
+        if (line is not null && line.DocumentKey?.HasColumns != true)
         {
             problems.Add(new SourceMapProblem("document-key-missing",
                 "purchaseLine.documentKey الزامی است. purchaseLine.documentKey is required."));
+        }
+
+        // Line documentKey text must be built like the header key text: same number of parts.
+        if (line?.DocumentKey is { HasColumns: true } documentKey)
+        {
+            foreach (var (headerName, header) in new[] { ("purchaseInvoice", invoice), ("purchaseReturn", map.PurchaseReturn) })
+            {
+                if (header?.Key is { HasColumns: true } headerKey && headerKey.ColumnList.Count != documentKey.ColumnList.Count)
+                {
+                    problems.Add(new SourceMapProblem("document-key-mismatch",
+                        $"تعداد ستون‌های purchaseLine.documentKey با کلید {headerName} برابر نیست. " +
+                        $"purchaseLine.documentKey must have as many columns as {headerName}.key."));
+                }
+            }
         }
 
         // Phase 6 (contracts/source-map.md "Validation additions"): a declared balance formula must name a
@@ -282,9 +352,15 @@ public static class SourceMapValidator
         (string.IsNullOrWhiteSpace(field.Column) &&
          !string.Equals(field.Status?.Trim(), "unknown", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>Entries of a composite <c>columns</c> or <c>multiply</c> list (empty for a single column).</summary>
+    private static IEnumerable<string> ListedColumns(SourceMapField? field) =>
+        (field?.Columns ?? Enumerable.Empty<string>())
+        .Concat((field as SourceMapAmountField)?.Multiply ?? Enumerable.Empty<string>());
+
     private static IEnumerable<(string Name, SourceMapField? Field)> NamedFields(SourceMapEntity entity)
     {
         yield return ("key", entity.Key);
+        yield return ("pageColumn", entity.PageColumn);
         yield return ("name", entity.Name);
         yield return ("active", entity.Active);
         yield return ("number", entity.Number);

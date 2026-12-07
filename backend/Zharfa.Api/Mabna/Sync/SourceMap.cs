@@ -3,6 +3,7 @@ namespace Zharfa.Api.Mabna.Sync;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Zharfa.Api.Data;
 
@@ -23,8 +24,24 @@ public class SourceMapField
 {
     public string? Column { get; set; }
 
+    /// <summary>
+    /// Composite form (<c>"columns": ["Year1", "InvCode", "Serial"]</c>), allowed on <c>key</c> and
+    /// <c>documentKey</c> only. The values are joined with <see cref="SourceMap.KeySeparator"/> into one
+    /// text source key. Takes precedence over <see cref="Column"/>.
+    /// </summary>
+    public List<string>? Columns { get; set; }
+
     /// <summary>confirmed | corrected | candidate | unknown.</summary>
     public string? Status { get; set; }
+
+    /// <summary>The mapped columns: the composite list, or the single column, or empty.</summary>
+    public virtual IReadOnlyList<string> ColumnList =>
+        Columns is { Count: > 0 } ? Columns
+        : string.IsNullOrWhiteSpace(Column) ? Array.Empty<string>()
+        : new[] { Column };
+
+    /// <summary>True when at least one column is mapped and none is blank.</summary>
+    public bool HasColumns => ColumnList.Count > 0 && ColumnList.All(c => !string.IsNullOrWhiteSpace(c));
 }
 
 public sealed class SourceMapDateField : SourceMapField
@@ -37,6 +54,15 @@ public sealed class SourceMapAmountField : SourceMapField
 {
     /// <summary>asIs | negate | abs.</summary>
     public string? AmountSign { get; set; }
+
+    /// <summary>
+    /// Computed amount (<c>"multiply": ["Qty", "Price"]</c>), allowed on <c>purchaseLine.grossAmount</c>
+    /// only: the amount is the product of these columns. Takes precedence over <see cref="SourceMapField.Column"/>.
+    /// </summary>
+    public List<string>? Multiply { get; set; }
+
+    public override IReadOnlyList<string> ColumnList =>
+        Multiply is { Count: > 0 } ? Multiply : base.ColumnList;
 }
 
 public sealed class SourceMapCancelledField
@@ -103,6 +129,13 @@ public sealed class SourceMapEntity
     public List<SourceMapFilterField> Filter { get; } = new();
 
     public SourceMapField? Key { get; set; }
+
+    /// <summary>
+    /// Keyset paging column: unique, non-null and orderable (e.g. <c>rowguid</c>). Required when
+    /// <see cref="Key"/> is composite; optional otherwise (the single key column pages the read).
+    /// </summary>
+    public SourceMapField? PageColumn { get; set; }
+
     public SourceMapField? Name { get; set; }
     public SourceMapField? Active { get; set; }
     public SourceMapField? Number { get; set; }
@@ -156,6 +189,9 @@ public sealed class SourceMapEntity
 public sealed class SourceMap
 {
     public const int SupportedVersion = 1;
+
+    /// <summary>Joins the parts of a composite source key (e.g. <c>1404|31|1250</c>).</summary>
+    public const string KeySeparator = "|";
 
     public int Version { get; private set; }
 
@@ -386,7 +422,7 @@ public sealed class SourceMap
     /// <summary>An item is usable when it has a column and a usable status.</summary>
     public static bool IsUsable(SourceMapField? field, bool isProduction) =>
         field is not null &&
-        !string.IsNullOrWhiteSpace(field.Column) &&
+        field.HasColumns &&
         IsStatusUsable(field.Status, isProduction);
 
     public static bool IsUsable(SourceMapCancelledField? cancelled, bool isProduction) =>
@@ -469,6 +505,7 @@ public sealed class SourceMap
         }
 
         entity.Key = ReadField(element, "key");
+        entity.PageColumn = ReadField(element, "pageColumn");
         entity.Name = ReadField(element, "name");
         entity.Active = ReadField(element, "active");
         entity.Number = ReadField(element, "number");
@@ -520,6 +557,9 @@ public sealed class SourceMap
             {
                 gf.AmountSign = sign;
             }
+
+            gf.Multiply = ReadStringList(gross, "multiply");
+            gf.Columns = ReadStringList(gross, "columns");
 
             if (TryString(gross, "status", out var gs))
             {
@@ -620,12 +660,30 @@ public sealed class SourceMap
             field.Column = column;
         }
 
+        field.Columns = ReadStringList(element, "columns");
+
         if (TryString(element, "status", out var status))
         {
             field.Status = status;
         }
 
         return field;
+    }
+
+    /// <summary>
+    /// A JSON array of strings, or null when absent or not an array. A non-string item becomes an
+    /// empty string, which leaves the field without usable columns (the validator names it).
+    /// </summary>
+    private static List<string>? ReadStringList(JsonElement parent, string name)
+    {
+        if (!parent.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        return element.EnumerateArray()
+            .Select(item => item.ValueKind == JsonValueKind.String ? item.GetString() ?? string.Empty : string.Empty)
+            .ToList();
     }
 
     /// <summary>An amount field with its sign convention (asIs | negate | abs).</summary>

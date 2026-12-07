@@ -166,7 +166,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
                 };
                 if (mapped.RejectReason is not null)
                 {
-                    counters.Reject(mapped.RejectReason, PurchaseRowMapper.KeyText(row.Get(source.Key)));
+                    counters.Reject(mapped.RejectReason, PurchaseRowMapper.KeyOf(row, source.KeyColumns));
                     continue;
                 }
 
@@ -277,7 +277,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         // Header tables are read in full (idWatermark) or by change marker plus a key-only pass
         // (rowversion, modifiedAt), so that deletions and cancellations reach the copy on every run.
         var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun, isDocument: true);
-        var tracker = new ChangeTracker(source.Change, source.Key, state.Watermark);
+        var tracker = new ChangeTracker(source.Change, source.KeyColumns[0], state.Watermark);
         var counters = new TableCounters(table);
 
         // Keys of rows that were read but cannot be stored. A full load would not store them, so an
@@ -292,7 +292,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
             foreach (var row in page)
             {
                 counters.Read++;
-                var keyText = PurchaseRowMapper.KeyText(row.Get(source.Key));
+                var keyText = PurchaseRowMapper.KeyOf(row, source.KeyColumns);
                 if (!tracker.Observe(row))
                 {
                     counters.Reject("change-marker-invalid", keyText);
@@ -370,11 +370,11 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         CancellationToken cancellationToken)
     {
         await foreach (var page in run.Pager.ReadPagesAsync(
-                           new KeysetRequest(source.Object, [source.Key], source.Key, source.Filters),
+                           new KeysetRequest(source.Object, source.KeyColumns, source.Key, source.Filters),
                            cancellationToken))
         {
             var keys = page
-                .Select(row => PurchaseRowMapper.KeyText(row.Get(source.Key)))
+                .Select(row => PurchaseRowMapper.KeyOf(row, source.KeyColumns))
                 .OfType<string>()
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
@@ -624,7 +624,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
                 var mapped = run.Mapper.MapLine(row);
                 if (mapped.RejectReason is not null)
                 {
-                    counters.Reject(mapped.RejectReason, PurchaseRowMapper.KeyText(row.Get(source.Key)));
+                    counters.Reject(mapped.RejectReason, PurchaseRowMapper.KeyOf(row, source.KeyColumns));
                     continue;
                 }
 

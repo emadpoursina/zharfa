@@ -6,19 +6,25 @@ using System.Linq;
 using Zharfa.Api.Mabna;
 
 /// <summary>Master (vendor or product): the columns that may be read in the current data mode.</summary>
+/// <remarks>
+/// <c>Key</c> is the keyset paging column: the single key column, or the map's <c>pageColumn</c> when the
+/// key is composite. <c>KeyColumns</c> build the text source key (see <see cref="PurchaseRowMapper.KeyOf"/>).
+/// </remarks>
 public sealed record MasterSource(
     string Object,
     string Key,
+    IReadOnlyList<string> KeyColumns,
     string? Name,
     string? Active,
     IReadOnlyList<MabnaFilter> Filters,
     ChangeMarker Change,
     IReadOnlyList<string> Columns);
 
-/// <summary>Invoice or return header.</summary>
+/// <summary>Invoice or return header. <c>Key</c> pages the read; <c>KeyColumns</c> build the source key.</summary>
 public sealed record DocumentSource(
     string Object,
     string Key,
+    IReadOnlyList<string> KeyColumns,
     string? Number,
     string? VendorKey,
     string Date,
@@ -30,14 +36,19 @@ public sealed record DocumentSource(
     ChangeMarker Change,
     IReadOnlyList<string> Columns);
 
-/// <summary>Purchase line. Always read in full (see <see cref="SyncRunner"/>).</summary>
+/// <summary>
+/// Purchase line. Always read in full (see <see cref="SyncRunner"/>). <c>Key</c> pages the read;
+/// <c>KeyColumns</c> and <c>DocumentKeyColumns</c> build the line and header source keys;
+/// <c>Gross</c> is one amount column, or the factors of a computed amount (<c>multiply</c>).
+/// </summary>
 public sealed record LineSource(
     string Object,
     string Key,
-    string DocumentKey,
+    IReadOnlyList<string> KeyColumns,
+    IReadOnlyList<string> DocumentKey,
     string? ProductKey,
     string? Quantity,
-    string Gross,
+    IReadOnlyList<string> Gross,
     string GrossSign,
     string? LineDiscount,
     string? Vat,
@@ -93,7 +104,28 @@ public sealed class PurchaseMapping
 
     /// <summary>Usable column name of a field, or null when the field is absent or not usable.</summary>
     public string? UsableColumn(SourceMapField? field) =>
-        SourceMap.IsUsable(field, IsProduction) ? field!.Column : null;
+        SourceMap.IsUsable(field, IsProduction) && field!.ColumnList.Count == 1 ? field.ColumnList[0] : null;
+
+    /// <summary>Usable column list of a field (single or composite), or null when absent or not usable.</summary>
+    public IReadOnlyList<string>? UsableColumns(SourceMapField? field) =>
+        SourceMap.IsUsable(field, IsProduction) ? field!.ColumnList : null;
+
+    /// <summary>
+    /// Key columns plus the paging column: the single key column pages the read unless the map names a
+    /// usable <c>pageColumn</c>; a composite key needs one (the validator refuses a map without it).
+    /// </summary>
+    private (IReadOnlyList<string> KeyColumns, string PageColumn) KeyAndPage(SourceMapEntity entity, string name)
+    {
+        var keyColumns = UsableColumns(entity.Key) ??
+                         throw new InvalidOperationException($"{name}.key is not usable in this data mode.");
+        var page = UsableColumn(entity.PageColumn);
+        if (page is null && keyColumns.Count > 1)
+        {
+            throw new InvalidOperationException($"{name}.pageColumn is required for a composite key and is not usable in this data mode.");
+        }
+
+        return (keyColumns, page ?? keyColumns[0]);
+    }
 
     private MasterSource? BuildOptionalCategory(SourceMapEntity? entity)
     {
@@ -103,9 +135,10 @@ public sealed class PurchaseMapping
             return null;
         }
 
-        var key = UsableColumn(entity.Key);
+        var keyColumns = UsableColumns(entity.Key);
         var name = UsableColumn(entity.Name);
-        if (key is null || name is null)
+        var page = UsableColumn(entity.PageColumn) ?? (keyColumns?.Count == 1 ? keyColumns[0] : null);
+        if (keyColumns is null || name is null || page is null)
         {
             return null;
         }
@@ -113,12 +146,13 @@ public sealed class PurchaseMapping
         var change = BuildChange(entity);
         return new MasterSource(
             entity.Object!,
-            key,
+            page,
+            keyColumns,
             name,
             null,
             BuildFilters(entity, "productCategory"),
             change,
-            Distinct(key, name, ChangeColumnFor(change)));
+            Distinct([.. keyColumns, page, name, ChangeColumnFor(change)]));
     }
 
     /// <param name="optionalColumn">Phase 2 optional column (vendor code or product drug group key), or null when not usable.
@@ -126,26 +160,27 @@ public sealed class PurchaseMapping
     private MasterSource BuildMaster(SourceMapEntity? entity, string name, string? optionalColumn)
     {
         RequireUsable(entity, name);
-        var key = Require(UsableColumn(entity!.Key), name, "key");
-        var label = Require(UsableColumn(entity.Name), name, "name");
+        var (keyColumns, page) = KeyAndPage(entity!, name);
+        var label = Require(UsableColumn(entity!.Name), name, "name");
         var active = UsableColumn(entity.Active);
         var filters = BuildFilters(entity, name);
         var change = BuildChange(entity);
         return new MasterSource(
             entity.Object!,
-            key,
+            page,
+            keyColumns,
             label,
             active,
             filters,
             change,
-            Distinct(key, label, active, ChangeColumnFor(change), optionalColumn));
+            Distinct([.. keyColumns, page, label, active, ChangeColumnFor(change), optionalColumn]));
     }
 
     private DocumentSource BuildDocument(SourceMapEntity? entity, string name)
     {
         RequireUsable(entity, name);
-        var key = Require(UsableColumn(entity!.Key), name, "key");
-        var date = entity.Date ?? throw new InvalidOperationException($"{name}.date is missing from the source map.");
+        var (keyColumns, page) = KeyAndPage(entity!, name);
+        var date = entity!.Date ?? throw new InvalidOperationException($"{name}.date is missing from the source map.");
         var dateColumn = Require(UsableColumn(date), name, "date");
         var number = UsableColumn(entity.Number);
         var vendorKey = UsableColumn(entity.VendorKey);
@@ -166,7 +201,8 @@ public sealed class PurchaseMapping
         var change = BuildChange(entity);
         return new DocumentSource(
             entity.Object!,
-            key,
+            page,
+            keyColumns,
             number,
             vendorKey,
             dateColumn,
@@ -176,31 +212,34 @@ public sealed class PurchaseMapping
             cancelledValue,
             filters,
             change,
-            Distinct(key, number, vendorKey, dateColumn, docDiscount, cancelledColumn, ChangeColumnFor(change)));
+            Distinct([.. keyColumns, page, number, vendorKey, dateColumn, docDiscount, cancelledColumn, ChangeColumnFor(change)]));
     }
 
     private LineSource BuildLine(SourceMapEntity? entity)
     {
         RequireUsable(entity, "purchaseLine");
-        var key = Require(UsableColumn(entity!.Key), "purchaseLine", "key");
-        var documentKey = Require(UsableColumn(entity.DocumentKey), "purchaseLine", "documentKey");
+        var (keyColumns, page) = KeyAndPage(entity!, "purchaseLine");
+        var documentKey = UsableColumns(entity!.DocumentKey) ??
+                          throw new InvalidOperationException("purchaseLine.documentKey is not usable in this data mode.");
         var gross = entity.GrossAmount ?? throw new InvalidOperationException("purchaseLine.grossAmount is missing from the source map.");
-        var grossColumn = Require(UsableColumn(gross), "purchaseLine", "grossAmount");
+        var grossColumns = UsableColumns(gross) ??
+                           throw new InvalidOperationException("purchaseLine.grossAmount is not usable in this data mode.");
         var productKey = UsableColumn(entity.ProductKey);
         var quantity = UsableColumn(entity.Quantity);
         var lineDiscount = UsableColumn(entity.LineDiscount);
         var vat = UsableColumn(entity.Vat);
         return new LineSource(
             entity.Object!,
-            key,
+            page,
+            keyColumns,
             documentKey,
             productKey,
             quantity,
-            grossColumn,
+            grossColumns,
             gross.AmountSign ?? "asIs",
             lineDiscount,
             vat,
-            Distinct(key, documentKey, productKey, quantity, grossColumn, lineDiscount, vat));
+            Distinct([.. keyColumns, page, .. documentKey, productKey, quantity, .. grossColumns, lineDiscount, vat]));
     }
 
     private IReadOnlyList<MabnaFilter> BuildFilters(SourceMapEntity entity, string name)
@@ -250,7 +289,7 @@ public sealed class PurchaseMapping
     private static string Require(string? column, string entity, string item) =>
         column ?? throw new InvalidOperationException($"{entity}.{item} is not usable in this data mode.");
 
-    private static IReadOnlyList<string> Distinct(params string?[] columns) =>
+    private static IReadOnlyList<string> Distinct(string?[] columns) =>
         columns
             .Where(c => !string.IsNullOrWhiteSpace(c))
             .Select(c => c!)
