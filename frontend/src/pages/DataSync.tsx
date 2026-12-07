@@ -193,7 +193,13 @@ export function DataSync() {
           </div>
         )}
 
-        {schedule && (
+        {schedule && !schedule.nightlyEnabled && (
+          <p className="text-sm text-gray-700">
+            همگام‌سازی شبانه خاموش است. داده‌ها فقط با «همگام‌سازی اکنون» روی شبکه شرکت به‌روز می‌شوند.
+          </p>
+        )}
+
+        {schedule && schedule.nightlyEnabled && (
           <p className="text-sm text-gray-700">
             همگام‌سازی شبانه ساعت{' '}
             <span className="font-medium">{toPersianDigits(schedule.nightlyTime)}</span> ({schedule.timeZone}). اجرای بعدی:{' '}

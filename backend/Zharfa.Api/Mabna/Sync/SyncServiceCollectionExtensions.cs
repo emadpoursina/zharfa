@@ -48,7 +48,10 @@ public static class PurchasingSyncServiceCollectionExtensions
         services.AddSingleton<ISyncPreflight, SyncPreflight>();
         services.AddSingleton<IDataQualityValidator, DataQualityValidator>();
         services.AddSingleton<SyncCoordinator>();
-        services.AddHostedService<SyncScheduler>();
+        if (syncOptions.NightlyEnabled)
+        {
+            services.AddHostedService<SyncScheduler>();
+        }
         return services;
     }
 

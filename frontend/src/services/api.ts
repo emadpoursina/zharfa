@@ -297,6 +297,8 @@ export interface SyncJobsResponse {
     mapProblems: string[];
   };
   schedule: {
+    /** False when Sync__NightlyEnabled=false (laptop install): only "Sync now" refreshes the data. */
+    nightlyEnabled: boolean;
     nightlyTime: string;
     timeZone: string;
     nextRunAt: string | null;

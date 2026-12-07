@@ -60,6 +60,7 @@ services:
       Purchasing__DiscountBasis: ${Purchasing__DiscountBasis:-}
       # Nightly incremental sync and page size (contracts/cli-and-config.md §2). Blank = documented default.
       # Sync__FaultInjection__* is not passed here: it is dev-only and lives in docker-compose.purchasing-dev.yml.
+      Sync__NightlyEnabled: ${Sync__NightlyEnabled:-}
       Sync__NightlyTime: ${Sync__NightlyTime:-}
       Sync__TimeZone: ${Sync__TimeZone:-}
       Sync__WeeklyFullLoadDay: ${Sync__WeeklyFullLoadDay:-}

@@ -29,7 +29,8 @@ public sealed record SyncRejected(string Reason, string Message) : SyncRequestOu
 /// <summary>Install settings the coordinator needs, resolved once at startup.</summary>
 public sealed record SyncRuntimeSettings(bool IsProduction, bool IsDemo, string EnvironmentName, TimeZoneInfo Zone);
 
-public sealed record SyncScheduleInfo(string NightlyTime, string TimeZone, DateTimeOffset NextRunAt, string NextRunAtJalali);
+/// <summary>The nightly schedule. <c>NextRunAt</c> is null when the nightly sync is disabled (<c>Sync__NightlyEnabled=false</c>).</summary>
+public sealed record SyncScheduleInfo(bool NightlyEnabled, string NightlyTime, string TimeZone, DateTimeOffset? NextRunAt, string? NextRunAtJalali);
 
 public sealed record SyncOverview(
     SyncPreflightResult Source,
@@ -142,12 +143,14 @@ public sealed class SyncCoordinator(
     public SyncScheduleInfo GetScheduleInfo()
     {
         var nightly = SyncSchedule.ParseNightlyTime(options.Value.NightlyTime);
+        var nightlyText = nightly.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        if (!options.Value.NightlyEnabled)
+        {
+            return new SyncScheduleInfo(false, nightlyText, runtime.Zone.Id, null, null);
+        }
+
         var next = SyncSchedule.NextRunUtc(clock.GetUtcNow(), nightly, runtime.Zone);
-        return new SyncScheduleInfo(
-            nightly.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture),
-            runtime.Zone.Id,
-            next,
-            SyncTimeText.Jalali(next, runtime.Zone));
+        return new SyncScheduleInfo(true, nightlyText, runtime.Zone.Id, next, SyncTimeText.Jalali(next, runtime.Zone));
     }
 
     /// <summary>Marks runs left 'running' by a previous process as failed (startup recovery).</summary>

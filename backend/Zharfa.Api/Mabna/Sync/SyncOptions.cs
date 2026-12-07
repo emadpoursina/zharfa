@@ -23,6 +23,12 @@ public sealed class SyncOptions
     private string _timeZone = DefaultTimeZone;
     private string _weeklyFullLoadDay = DefaultWeeklyFullLoadDay;
 
+    /// <summary>
+    /// Whether the nightly scheduled sync runs (<c>Sync__NightlyEnabled</c>, default true). The laptop
+    /// install sets false: data is refreshed only by an Admin "Sync now" on the company network.
+    /// </summary>
+    public bool NightlyEnabled { get; set; } = true;
+
     /// <summary>Local time of the daily incremental sync in HH:mm format (default 02:00).</summary>
     public string NightlyTime
     {
@@ -64,6 +70,7 @@ public sealed class SyncOptions
 
         return new SyncOptions
         {
+            NightlyEnabled = ConfigurationKeys.GetBool(configuration, "Sync__NightlyEnabled") ?? true,
             NightlyTime = ConfigurationKeys.Get(configuration, "Sync__NightlyTime") ?? DefaultNightlyTime,
             TimeZone = ConfigurationKeys.Get(configuration, "Sync__TimeZone") ?? DefaultTimeZone,
             WeeklyFullLoadDay = ConfigurationKeys.Get(configuration, "Sync__WeeklyFullLoadDay") ?? DefaultWeeklyFullLoadDay,

@@ -128,4 +128,30 @@ public class SyncOptionsTests
         Assert.Equal("Asia/Tehran", options.TimeZone);
         Assert.NotNull(SyncOptions.ResolveTimeZone(options.TimeZone));
     }
+
+    [Fact]
+    public void Nightly_sync_is_enabled_by_default_and_when_blank()
+    {
+        Assert.True(SyncOptions.FromConfiguration(Config()).NightlyEnabled);
+        Assert.True(SyncOptions.FromConfiguration(Config(("Sync:NightlyEnabled", "  "))).NightlyEnabled);
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("False")]
+    [InlineData("0")]
+    [InlineData("off")]
+    [InlineData("no")]
+    public void Nightly_sync_can_be_switched_off(string value)
+    {
+        Assert.False(SyncOptions.FromConfiguration(Config(("Sync__NightlyEnabled", value))).NightlyEnabled);
+    }
+
+    [Fact]
+    public void An_invalid_nightly_switch_refuses_startup_and_names_the_key()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => SyncOptions.FromConfiguration(Config(("Sync__NightlyEnabled", "sometimes"))));
+        Assert.Contains("Sync__NightlyEnabled", ex.Message);
+    }
 }

@@ -83,9 +83,10 @@ public sealed class SyncAdminController(
             },
             schedule = new
             {
+                nightlyEnabled = schedule.NightlyEnabled,
                 nightlyTime = schedule.NightlyTime,
                 timeZone = schedule.TimeZone,
-                nextRunAt = SyncTimeText.Iso(schedule.NextRunAt, runtime.Zone),
+                nextRunAt = schedule.NextRunAt is { } nextRun ? SyncTimeText.Iso(nextRun, runtime.Zone) : null,
                 nextRunAtJalali = schedule.NextRunAtJalali,
             },
         });

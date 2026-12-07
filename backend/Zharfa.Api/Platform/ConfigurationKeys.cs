@@ -51,6 +51,24 @@ public static class ConfigurationKeys
         return value;
     }
 
+    /// <summary>
+    /// Boolean form of <see cref="Get"/>: true/false, 1/0, yes/no, on/off (any case). Blank means
+    /// "not set" (<c>null</c>); any other value refuses startup with a message that names the key.
+    /// </summary>
+    public static bool? GetBool(IConfiguration configuration, string environmentKey)
+    {
+        var raw = Get(configuration, environmentKey)?.Trim().ToLowerInvariant();
+        return raw switch
+        {
+            null => null,
+            "true" or "1" or "yes" or "on" => true,
+            "false" or "0" or "no" or "off" => false,
+            _ => throw new InvalidOperationException(
+                $"مقدار کلید پیکربندی {environmentKey} باید true یا false باشد. " +
+                $"Configuration key {environmentKey} must be true or false."),
+        };
+    }
+
     private static string? NonBlank(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value;
 }
