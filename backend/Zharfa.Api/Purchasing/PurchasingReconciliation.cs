@@ -165,7 +165,8 @@ public sealed class PurchasingReconciliation(
 
         var invoices = await ReadHeadersAsync(pager, mapping.Invoice, mapper.MapInvoice, maxRejected, cancellationToken);
         var returns = await ReadHeadersAsync(pager, mapping.Return, mapper.MapReturn, maxRejected, cancellationToken);
-        var lines = await ReadLinesAsync(pager, mapping.Line, mapper, maxRejected, cancellationToken);
+        var documentKeys = invoices.Concat(returns).Select(d => d.SourceKey).ToHashSet(StringComparer.Ordinal);
+        var lines = await ReadLinesAsync(pager, mapping.Line, mapper, documentKeys, maxRejected, cancellationToken);
 
         var documents = invoices.Concat(returns).ToList();
         var totals = SourceTotalsCalculator.Compute(
@@ -220,6 +221,7 @@ public sealed class PurchasingReconciliation(
         KeysetPager pager,
         LineSource source,
         PurchaseRowMapper mapper,
+        IReadOnlySet<string> documentKeys,
         int maxRejected,
         CancellationToken cancellationToken)
     {
@@ -231,6 +233,13 @@ public sealed class PurchasingReconciliation(
         {
             foreach (var row in page)
             {
+                // Lines of non-purchase documents (sales, transfers) are skipped before mapping, as in the sync.
+                var documentKey = PurchaseRowMapper.KeyOf(row, source.DocumentKey);
+                if (documentKey is not null && !documentKeys.Contains(documentKey))
+                {
+                    continue;
+                }
+
                 var mapped = mapper.MapLine(row);
                 if (mapped.RejectReason is not null)
                 {

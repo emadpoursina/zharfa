@@ -185,6 +185,25 @@ public class CompositeKeySourceMapTests
     }
 
     [Fact]
+    public void A_blank_composite_key_part_joins_as_empty_text()
+    {
+        var mapper = new PurchaseRowMapper(new PurchaseMapping(Load(CompositeJson()), isProduction: false));
+
+        var mapped = mapper.MapLine(LineRow((short)1404, 2m, 10, batch: "          "));
+
+        Assert.Null(mapped.RejectReason);
+        Assert.Equal("1404|31|1250|77|", mapped.Record!.SourceKey);
+    }
+
+    [Fact]
+    public void A_composite_key_blank_throughout_is_missing()
+    {
+        var row = Row(("A", "  "), ("B", ""));
+
+        Assert.Null(PurchaseRowMapper.KeyOf(row, ["A", "B"]));
+    }
+
+    [Fact]
     public void Composite_key_without_page_column_is_refused()
     {
         var root = CompositeJson();

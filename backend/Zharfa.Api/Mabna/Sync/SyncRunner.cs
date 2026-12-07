@@ -624,6 +624,17 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
             foreach (var row in page)
             {
                 counters.Read++;
+
+                // The line table also holds lines of non-purchase documents (sales, transfers). Skip those
+                // before mapping, so their contents can never reject rows or fail the purchase sync.
+                var documentKey = PurchaseRowMapper.KeyOf(row, source.DocumentKey);
+                if (documentKey is not null &&
+                    (!documents.TryGetValue(documentKey, out var known) || (known.Invoice is null && known.Return is null)))
+                {
+                    counters.Note("non-purchase-document");
+                    continue;
+                }
+
                 var mapped = run.Mapper.MapLine(row);
                 if (mapped.RejectReason is not null)
                 {
@@ -632,11 +643,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
                 }
 
                 var record = mapped.Record!;
-                if (!documents.TryGetValue(record.DocumentSourceKey, out var ids) || (ids.Invoice is null && ids.Return is null))
-                {
-                    counters.Note("non-purchase-document");
-                    continue;
-                }
+                var ids = documents[record.DocumentSourceKey];
 
                 if (ids.Invoice is not null && ids.Return is not null)
                 {
@@ -933,7 +940,8 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
             if (Rejected > maxRejected)
             {
                 throw new SyncRowsRejectedException(
-                    $"{table}: {Rejected} rows rejected; limit is {maxRejected}. Sync__MaxRejectedRows.");
+                    $"{table}: {Rejected} rows rejected ({string.Join(", ", _rejects.Select(kv => $"{kv.Key}={kv.Value}"))}); " +
+                    $"limit is {maxRejected}. Sync__MaxRejectedRows.");
             }
         }
 

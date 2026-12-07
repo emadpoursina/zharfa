@@ -241,8 +241,8 @@ public sealed class PurchaseRowMapper(PurchaseMapping mapping)
 
     /// <summary>
     /// Source key of a row: the single column's <see cref="KeyText"/>, or for a composite key the parts
-    /// joined with <see cref="SourceMap.KeySeparator"/> (e.g. <c>1404|31|1250</c>). Null when any part is empty,
-    /// so a partial key never matches another row. A single-column key gives the same text as before.
+    /// joined with <see cref="SourceMap.KeySeparator"/> (e.g. <c>1404|31|1250</c>). Null when any part is NULL
+    /// or every part is blank, so a partial key never matches another row; a blank part joins as empty text. A single-column key gives the same text as before.
     /// </summary>
     public static string? KeyOf(SourceRow row, IReadOnlyList<string> columns)
     {
@@ -253,19 +253,23 @@ public sealed class PurchaseRowMapper(PurchaseMapping mapping)
             return KeyText(row.Get(columns[0]));
         }
 
+        // A composite part may be blank (e.g. a char batch number that is all spaces): it is part of the
+        // identity and joins as an empty text. Only a NULL part, or a key that is blank throughout, is missing.
         var parts = new string[columns.Count];
+        var anyText = false;
         for (var i = 0; i < columns.Count; i++)
         {
-            var part = KeyText(row.Get(columns[i]));
-            if (part is null)
+            var value = row.Get(columns[i]);
+            if (value is null)
             {
                 return null;
             }
 
-            parts[i] = part;
+            parts[i] = KeyText(value) ?? string.Empty;
+            anyText |= parts[i].Length > 0;
         }
 
-        return parts.Length == 0 ? null : string.Join(SourceMap.KeySeparator, parts);
+        return anyText ? string.Join(SourceMap.KeySeparator, parts) : null;
     }
 
     /// <summary>
