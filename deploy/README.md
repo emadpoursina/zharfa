@@ -19,6 +19,9 @@ cp deploy/.env.example deploy/.env       # Windows: copy deploy\.env.example dep
 | Status | `./deploy/zharfa.sh status` | `.\deploy\zharfa.ps1 status` |
 | API logs | `./deploy/zharfa.sh logs` | `.\deploy\zharfa.ps1 logs` |
 | Delete database (asks first) | `./deploy/zharfa.sh reset` | `.\deploy\zharfa.ps1 reset` |
+| Back up the database now | `./deploy/zharfa.sh backup` | `.\deploy\zharfa.ps1 backup` |
+| List backups | `./deploy/zharfa.sh backups` | `.\deploy\zharfa.ps1 backups` |
+| Restore a backup (asks first) | `./deploy/zharfa.sh restore <file>` | `.\deploy\zharfa.ps1 restore <file>` |
 
 From the repository root, `make up` and `make down` run the same helper
 (`make up` = `./deploy/zharfa.sh up`, `make down` = `./deploy/zharfa.sh down`).
@@ -117,6 +120,14 @@ Reports read the synced copy, never Mabna per request.
 
 - **Nightly run**: an incremental sync at `Sync__NightlyTime` (default `02:00`, `Sync__TimeZone` default `Asia/Tehran`).
   The weekly full load runs on `Sync__WeeklyFullLoadDay` (default `Friday`; `None` disables it).
+  `Sync__NightlyEnabled=false` turns the nightly run off entirely (default `true`); the Data sync page then says so.
+  The laptop install sets it to `false`: the data is refreshed only by "Sync now" on the company network.
+- **Off the company network**: when Mabna does not answer (network or server unreachable, not a login error), the run
+  fails fast with «شبکه شرکت در دسترس نیست…» and the data already synced stays as it was. No backup is taken.
+- **Backup before every run**: the sync first asks the `backup` service for a dump (see Restore / backup). If the
+  backup fails, the sync does not start reading and the data stays untouched.
+- **Stale data**: once the last successful sync is older than `Sync__StaleAfterDays` (default `35`), every page shows a
+  notice with the data age (PRD F1 AC7). It also shows when no sync has ever succeeded.
 - **Sync now**: an Admin starts a run from the **تنظیمات ← همگام‌سازی داده** page (`POST /api/admin/sync/run`).
   Only one run can be active; a second request is answered 409.
 - **Status**: the Data sync page lists the runs, their row counts per table and the last successful sync.
@@ -128,6 +139,10 @@ Reports read the synced copy, never Mabna per request.
 - **Discount basis**: `Purchasing__DiscountBasis` (`line` or `lineAndDocument`) must equal the basis verified in the
   source map. In `production` a mismatch refuses startup. See `docs/metrics/purchasing.md`.
 - **Time zone**: the container runs in `TZ=Asia/Tehran`, matching the default `Sync__TimeZone`.
+- **Composite keys**: a Mabna document whose identity spans several columns (for example year + operation + serial)
+  is mapped with `"columns": [...]` on `key` / `documentKey` plus a unique single `pageColumn` for paging; a line amount
+  that is not stored can be computed with `grossAmount.multiply` (quantity × unit price). See
+  `specs/003-real-purchase-data/contracts/source-map.md`.
 
 ## Reconciliation CLI (FR-017, FR-018)
 
@@ -172,7 +187,8 @@ documents every key with an empty value:
 - `ConnectionStrings__Mabna`: read-only Mabna login. Blank keeps the connector disabled. Never commit it.
 - `MabnaSource__AllowlistFile`, `MabnaSource__CommandTimeoutSeconds` (default `60`): the read allowlist and per-query timeout.
 - `MabnaSync__SourceMapFile`: container path of the purchasing source map.
-- `Sync__NightlyTime` (`02:00`), `Sync__TimeZone` (`Asia/Tehran`), `Sync__WeeklyFullLoadDay` (`Friday`), `Sync__PageSize` (`5000`, at most `MabnaSource__MaxRows`), `Sync__MaxRejectedRows` (`0`). Blank means the default.
+- `Sync__NightlyEnabled` (`true`), `Sync__NightlyTime` (`02:00`), `Sync__TimeZone` (`Asia/Tehran`), `Sync__WeeklyFullLoadDay` (`Friday`), `Sync__PageSize` (`5000`, at most `MabnaSource__MaxRows`), `Sync__MaxRejectedRows` (`0`), `Sync__StaleAfterDays` (`35`). Blank means the default.
+- `ZHARFA_BACKUP_DIR` (default `./backups`, i.e. `deploy/backups/`, gitignored), `BACKUP_KEEP` (`10`), `Backup__TimeoutSeconds` (`900`): database backups (see Restore / backup).
 - `Purchasing__DiscountBasis`: `line` (default) or `lineAndDocument`.
 - `DataQuality__EarliestJalaliDate`: default `1390-01-01`. Set on-site to the start date of Mabna's first fiscal year. Purchase documents dated earlier are flagged.
 - `AI_PROVIDER_NAME`: Display name of the cloud AI provider (e.g. OpenAI).
@@ -197,14 +213,32 @@ documents every key with an empty value:
 
 ## Restore / backup
 
+The `backup` service (`deploy/backup/backup-agent.sh`, same `postgres:18-alpine` image as `db`, so the
+`pg_dump` / `pg_restore` versions match) writes PostgreSQL custom-format dumps to the host folder
+`ZHARFA_BACKUP_DIR` (default `deploy/backups/`, gitignored; on an install, a folder outside the repository,
+e.g. `C:/Users/<user>/zharfa-backups`). The newest `BACKUP_KEEP` files (default 10) are kept.
+File names: `zharfa-<yyyymmdd-HHMMSS>-<reason>.dump`, reason `pre-sync`, `manual` or `pre-restore`.
+
+- **Automatic**: before every sync run (manual or nightly). A failed backup fails the run with the data untouched.
+- **On demand**: the Admin's **پشتیبان‌گیری اکنون** button on the Data sync page (`POST /api/admin/backups`,
+  audited as `backup.created` / `backup.failed`), or `zharfa.sh backup` / `zharfa.ps1 backup`.
+- **List**: the Data sync page, or `zharfa.sh backups` / `zharfa.ps1 backups`.
+- **Restore** (operator only, never a button):
+
 ```bash
-docker compose -f deploy/docker-compose.yml exec db pg_dump -U zharfa -d zharfa > zharfa.sql   # backup
-docker compose -f deploy/docker-compose.yml exec -T db psql -U zharfa -d zharfa < zharfa.sql   # restore
+./deploy/zharfa.sh backups                                    # pick a file
+./deploy/zharfa.sh restore zharfa-20261207-090000-pre-sync.dump
 ```
 
-A documented PostgreSQL backup + restore procedure must be RUN AND VERIFIED ONCE
-on a Docker host before Demo 1 sign-off (FR-018) with the result recorded by the
-tester — do not claim it was run here (there is no Docker daemon on this host) (PRD §7.7).
+  Windows: `.\deploy\zharfa.ps1 restore zharfa-20261207-090000-pre-sync.dump`. The helper asks for `yes`,
+  takes a `pre-restore` backup of the current data, stops the API, restores with
+  `pg_restore --clean --if-exists --single-transaction` (a failed restore leaves the database as it was), and
+  starts the API again. Then sign in and check the last sync time on the Data sync page.
+
+The API and the agent share the folder: the API writes a request file under `.requests/` and waits up to
+`Backup__TimeoutSeconds` for the answer; the API container never runs `pg_dump` and has no Docker access.
+Dumps contain the install's data (real data on a production install): keep the folder on the same machine,
+never in the repository or a synced cloud folder.
 
 ## Local AI over Purchasing (Release 1, Phase 4)
 

@@ -68,3 +68,29 @@ Items with status `unknown`, or a `column: null`, are **not** errors: they make 
 - Change markers (`change`) decide how a table is read, not which rows exist at the source. Header tables (`purchaseInvoice`, `purchaseReturn`): an `idWatermark` header is read in full on every run, and a `rowversion` or `modifiedAt` header reads its changed rows plus a key-only pass over every source key; in both cases a stored header whose key is missing from the source is deleted, with its lines, on that run.
 - `change.lookbackDays` is retired. A map that still carries it loads and validates unchanged, and the value is ignored; there is no re-read window.
 - Masters (`vendor`, `product`) are read in full with a key diff on every run, whatever `change` says. The marker is ignored (research R5, Phase 14 T105): a renamed or removed master reaches the copy on the nightly run, and a master needs no `change.column`. The `change` block is still validated for its shape.
+
+## Composite keys and computed line amounts (Release 1 go-live addition)
+
+Some Mabna documents have no single-column identity: a document is identified by several columns together (for example fiscal year + operation + serial), and its serial restarts each year. A line amount may not be stored at all. These optional fields cover both; `version` stays `1` and a single-column map loads and behaves exactly as before (its stored source keys are unchanged).
+
+```jsonc
+"purchaseInvoice": {
+  "key":        { "columns": ["SimYear", "SimOpCode", "SimSerial"], "status": "candidate" },
+  "pageColumn": { "column": "SimRowGuid", "status": "candidate" },     // unique, single column; used only for paging
+  "change":     { "strategy": "idWatermark", "column": "SimSerial" }
+},
+"purchaseLine": {
+  "key":         { "columns": ["SimYear", "SimOpCode", "SimSerial", "SimPrdID", "SimBatch", "SimSeq"], "status": "candidate" },
+  "documentKey": { "columns": ["SimYear", "SimOpCode", "SimSerial"], "status": "candidate" },   // same arity as the header key
+  "pageColumn":  { "column": "SimRowGuid", "status": "candidate" },
+  "grossAmount": { "multiply": ["SimQuantity", "SimUnitPrice"], "amountSign": "abs", "status": "candidate" }
+}
+```
+
+- `columns` (list) is allowed on `key` and `documentKey` only; `column` and `columns` are alternatives. The stored key text joins the parts with `|` (e.g. `1404|31|1250`); a row with any null key part is rejected.
+- An entity with a composite key needs a `pageColumn` (a unique single column, e.g. a rowguid), because paging compares one column (`pageColumn > last`). A single-column key pages on itself, as before.
+- A header with a composite key and `change.strategy: idWatermark` must name `change.column`.
+- `purchaseLine.documentKey` must have the same number of columns as the invoice/return `key`.
+- `grossAmount.multiply` lists 2 or more columns whose product is the gross line amount (quantity × unit price); it is allowed only on `purchaseLine.grossAmount`. A null factor rejects the row.
+- Validator problem codes: `columns-not-allowed`, `column-invalid`, `page-column-missing`, `change-column-missing`, `document-key-mismatch`, `multiply-not-allowed`, `multiply-invalid`.
+- Every listed column must pass the identifier rules and is read through the connector like any other column.

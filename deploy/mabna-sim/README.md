@@ -36,7 +36,8 @@ connector: `Server=127.0.0.1,14330;Database=TotalSystem;User Id=zharfa_ro;Passwo
 The one-shot `mabna-sim-init` container runs `generated/*.sql` and `init/*.sql`
 merged in filename order: `00-database`, `01-schema`, `01a-stubs` (only if any), `01b-sim-stubs` (only if any),
 `02a-lookups`, `02b-seed`, `03-objects` (functions + views), `04-reports` (report procedures and their runs, only if any)
-(all generated), `90-readonly-login` (tracked). Hand-written inputs of the generator live in the gitignored
+(all generated), optional `05-*` post-seed patches (generated, e.g. one that makes the synthetic purchasing
+documents follow the real document layout: composite keys whose serial repeats across fiscal years), `90-readonly-login` (tracked). Hand-written inputs of the generator live in the gitignored
 `generated/src/` (a subdirectory, so the init container does not run them). If `TotalSystem` already exists only `9*` files
 are re-run, so `up` is idempotent; use `down -v` to rebuild.
 
