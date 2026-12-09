@@ -371,12 +371,22 @@ public static class SourceMapRequirements
         }
 
         var cancelled = entity.Cancelled;
-        if (cancelled is not null && SourceMap.IsUsable(cancelled, isProduction) &&
-            (!string.Equals(cancelled.Rule, "column", StringComparison.Ordinal) ||
-             !MabnaObjectPolicy.IsValidIdentifier(cancelled.Column)))
+        if (cancelled is not null && SourceMap.IsUsable(cancelled, isProduction))
         {
-            problems.Add($"{name}.cancelled: قاعده تأییدشده فقط rule=column با ستون معتبر را پشتیبانی می‌کند. " +
-                         $"{name}.cancelled must use rule=column with a valid column when verified.");
+            if (cancelled.IsNone)
+            {
+                if (cancelled.Column is not null || cancelled.Value is not null)
+                {
+                    problems.Add($"{name}.cancelled: قاعده rule=none ستون یا مقدار نمی‌گیرد. " +
+                                 $"{name}.cancelled rule=none takes no column or value.");
+                }
+            }
+            else if (!string.Equals(cancelled.Rule, SourceMapCancelledField.RuleColumn, StringComparison.Ordinal) ||
+                     !MabnaObjectPolicy.IsValidIdentifier(cancelled.Column))
+            {
+                problems.Add($"{name}.cancelled: قاعده تأییدشده فقط rule=column با ستون معتبر یا rule=none را پشتیبانی می‌کند. " +
+                             $"{name}.cancelled must use rule=column with a valid column, or rule=none, when verified.");
+            }
         }
     }
 }

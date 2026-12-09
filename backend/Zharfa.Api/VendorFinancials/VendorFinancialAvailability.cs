@@ -197,7 +197,11 @@ public static class VendorFinancialAvailability
         }
 
         var rule = cancelled.Rule?.Trim();
-        if (string.Equals(rule, "column", System.StringComparison.OrdinalIgnoreCase))
+        if (cancelled.IsNone)
+        {
+            // The source deletes cancelled rows: nothing to map (rows are stored as not cancelled).
+        }
+        else if (string.Equals(rule, "column", System.StringComparison.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(cancelled.Column) || cancelled.Value is null)
             {

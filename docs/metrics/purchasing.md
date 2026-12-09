@@ -18,6 +18,9 @@ AI answers. Every consumer uses these definitions unchanged.
   in the month of its own document date, not the month of the invoice it corrects.
 - **Cancelled documents**: excluded from every figure and from the document count. A figure needs the cancelled rule of
   both headers to be verified on-site; otherwise it is "data unavailable" (MetricAvailability).
+  The rule is either a header column + value (`rule: column`) or `rule: none` when the source deletes cancelled
+  documents instead of marking them (real Mabna, verified from its code 2026-12-09): then nothing is stored as
+  cancelled and a deleted document disappears from the copy on the next sync.
 - **Vendor filter**: on the document header (source vendor key). A document with no vendor is counted in the company
   totals, under the unknown vendor bucket.
 - **Product filter**: on the line (source product key). A line with no product is counted in the company totals,

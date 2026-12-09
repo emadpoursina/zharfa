@@ -74,7 +74,8 @@ Validation at ingestion: `gross_amount ≥ line_discount` is **not** enforced (s
 - Text: `PersianText.Normalize` (ي→ی, ك→ک, trim, collapse spaces, keep ZWNJ).
 - Dates: per-column format from the map (`jalaliText`, `jalaliInt`, `gregorian`); unparseable → row rejected, counted in `sync_log.rows_rejected`; run fails if rejections > `Sync__MaxRejectedRows` (default 0).
 - Amounts: `decimal` end to end; no floating point; sign normalized to positive using the map's `amountSign` (`asIs` | `negate` | `abs`).
-- Cancelled: map rule `cancelled` (column + value, or "header total = 0 and no lines").
+- Cancelled: map rule `cancelled` (column + value, "header total = 0 and no lines", or `none` when the source deletes
+  cancelled documents: nothing is stored as cancelled).
 
 ---
 

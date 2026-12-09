@@ -33,6 +33,11 @@ The source map tells the sync which real Mabna tables, columns and codes hold ea
       "change":   { "strategy": "idWatermark", "column": "DocID" }
     },
     "purchaseReturn": { "...same as purchaseInvoice with its own filter/codes...": "" },
+    // cancelled rules: { "rule": "column", "column": <col>, "value": <v> } — header column equals the value;
+    // { "rule": "none" } — the source has no cancelled marker because it deletes cancelled documents
+    //   (real Mabna: draft receipts are deleted, final ones are corrected by a return); no column/value;
+    //   every row is stored as not cancelled and a deleted document leaves the copy on the next sync.
+    // "zeroHeader" is accepted by metric availability but refused by the sync when verified.
     "purchaseLine": {
       "object": "dbo.SimInvDocItem", "kind": "table", "hostFiltered": false, "status": "candidate",
       "key":        { "column": "ItemID", "status": "candidate" },

@@ -271,6 +271,65 @@ public class CompositeKeySourceMapTests
         Assert.Contains(Validate(root), p => p.Code == "change-column-missing");
     }
 
+    private static JsonObject NoneCancelledJson(JsonObject? extra = null)
+    {
+        var root = CompositeJson();
+        foreach (var header in new[] { "purchaseInvoice", "purchaseReturn" })
+        {
+            var rule = new JsonObject { ["rule"] = "none", ["status"] = "confirmed" };
+            foreach (var (k, v) in extra ?? new JsonObject())
+            {
+                rule[k] = v?.DeepClone();
+            }
+
+            Entity(root, header)["cancelled"] = rule;
+        }
+
+        return root;
+    }
+
+    [Fact]
+    public void Verified_none_cancelled_rule_is_accepted_and_reads_no_cancel_column()
+    {
+        var map = Load(NoneCancelledJson());
+
+        Assert.True(map.PurchaseInvoice!.Cancelled!.IsNone);
+        Assert.Empty(Validate(NoneCancelledJson()));
+        Assert.Empty(SourceMapRequirements.Problems(map, isProduction: false));
+
+        var mapping = new PurchaseMapping(map, isProduction: false);
+        Assert.Null(mapping.Invoice.CancelledColumn);
+        Assert.DoesNotContain("IsCanceled", mapping.Invoice.Columns);
+    }
+
+    [Fact]
+    public void None_cancelled_rule_stores_every_document_as_not_cancelled()
+    {
+        var mapper = new PurchaseRowMapper(new PurchaseMapping(Load(NoneCancelledJson()), isProduction: false));
+        var invoice = mapper.MapInvoice(Row(
+            ("SimYear", (short)1405), ("SimStore", (short)31), ("SimSerial", 7), ("rowguid", Guid.NewGuid()),
+            ("SimDocNumber", "F-7"), ("VendorID", "V-1"), ("SimDocDate", "1405/08/10")));
+
+        Assert.False(invoice.Record!.Cancelled);
+    }
+
+    [Fact]
+    public void None_cancelled_rule_with_a_column_is_a_problem()
+    {
+        var map = Load(NoneCancelledJson(new JsonObject { ["column"] = "IsCanceled", ["value"] = 1 }));
+
+        Assert.Contains(SourceMapRequirements.Problems(map, isProduction: false), p => p.Contains("rule=none"));
+    }
+
+    [Fact]
+    public void Verified_zero_header_rule_is_still_refused_by_the_sync()
+    {
+        var root = CompositeJson();
+        Entity(root, "purchaseInvoice")["cancelled"] = new JsonObject { ["rule"] = "zeroHeader", ["status"] = "confirmed" };
+
+        Assert.Contains(SourceMapRequirements.Problems(Load(root), isProduction: false), p => p.Contains("purchaseInvoice.cancelled"));
+    }
+
     [Fact]
     public void Candidate_composite_items_are_unusable_in_production()
     {

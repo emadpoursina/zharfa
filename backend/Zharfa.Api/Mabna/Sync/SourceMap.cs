@@ -67,8 +67,24 @@ public sealed class SourceMapAmountField : SourceMapField
 
 public sealed class SourceMapCancelledField
 {
-    /// <summary>column | zeroHeader (header total = 0 and no lines).</summary>
+    /// <summary>Rule <c>column</c>: the header column equals <see cref="Value"/>.</summary>
+    public const string RuleColumn = "column";
+
+    /// <summary>Rule <c>zeroHeader</c>: header total = 0 and no lines (not implemented by the sync).</summary>
+    public const string RuleZeroHeader = "zeroHeader";
+
+    /// <summary>
+    /// Rule <c>none</c>: the source has no cancelled marker because it deletes cancelled documents
+    /// (Mabna deletes draft receipts; a final one is corrected by a return). No row is ever stored as
+    /// cancelled, and a deleted document leaves the copy on the next sync. Takes no column or value.
+    /// </summary>
+    public const string RuleNone = "none";
+
+    /// <summary>column | zeroHeader (header total = 0 and no lines) | none (source deletes cancelled documents).</summary>
     public string? Rule { get; set; }
+
+    /// <summary>True when the rule is <see cref="RuleNone"/> (case-insensitive, trimmed).</summary>
+    public bool IsNone => string.Equals(Rule?.Trim(), RuleNone, StringComparison.OrdinalIgnoreCase);
 
     public string? Column { get; set; }
 

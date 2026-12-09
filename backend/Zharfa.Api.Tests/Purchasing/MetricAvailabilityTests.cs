@@ -224,6 +224,27 @@ public class MetricAvailabilityTests
     }
 
     [Fact]
+    public void None_cancelled_rule_needs_no_column_and_is_available_when_usable()
+    {
+        var map = Map();
+        map.PurchaseInvoice!.Cancelled = new SourceMapCancelledField { Rule = "none", Status = "confirmed" };
+        map.PurchaseReturn!.Cancelled = new SourceMapCancelledField { Rule = "None", Status = "confirmed" };
+        var result = Evaluate(map, isProduction: false, hasSync: true);
+
+        Assert.All(AllFiguresForCancelled, figure => Assert.Null(result[figure]));
+    }
+
+    [Fact]
+    public void Candidate_none_cancelled_rule_is_unverified_in_production()
+    {
+        var map = Map();
+        map.PurchaseInvoice!.Cancelled = new SourceMapCancelledField { Rule = "none", Status = "candidate" };
+        var result = Evaluate(map, isProduction: true, hasSync: true);
+
+        Assert.Equal(MetricAvailability.SourceItemUnverified, result[MetricAvailability.FigureGross]);
+    }
+
+    [Fact]
     public void Candidate_cancelled_rule_is_unverified_in_production()
     {
         var result = Evaluate(Map(), isProduction: true, hasSync: true);

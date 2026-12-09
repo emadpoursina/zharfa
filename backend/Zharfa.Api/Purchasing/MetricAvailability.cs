@@ -162,8 +162,9 @@ public static class MetricAvailability
         Reason(field is { HasColumns: true } ? "mapped" : null, field?.Status, isProduction);
 
     /// <summary>
-    /// The cancelled rule (<c>rule</c> = column with a column and value, or zeroHeader) must be
-    /// mapped and usable on the header; otherwise cancelled documents cannot be excluded.
+    /// The cancelled rule (<c>rule</c> = column with a column and value, zeroHeader, or none when the
+    /// source deletes cancelled documents) must be mapped and usable on the header; otherwise cancelled
+    /// documents cannot be excluded.
     /// </summary>
     private static string? CancelledReason(SourceMapEntity? entity, bool isProduction)
     {
@@ -174,7 +175,11 @@ public static class MetricAvailability
         }
 
         var rule = cancelled.Rule?.Trim();
-        if (string.Equals(rule, "column", System.StringComparison.OrdinalIgnoreCase))
+        if (cancelled.IsNone)
+        {
+            // Nothing to map: the source has no cancelled documents, only deleted ones.
+        }
+        else if (string.Equals(rule, "column", System.StringComparison.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(cancelled.Column) || cancelled.Value is null)
             {
