@@ -138,6 +138,16 @@ public class ActiveAiProviderTests
         services.AddSingleton<IConfiguration>(config);
         services.AddHttpClient();
         services.AddSingleton<OpenAiCompatibleChatClient>();
+        services.AddLogging();
+        services.AddDataProtection();
+        services.AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new Microsoft.Extensions.Hosting.Internal.HostingEnvironment
+        {
+            ContentRootPath = System.IO.Path.GetTempPath(),
+        });
+        // Never opened: the config store reads lazily, and this test only resolves services.
+        services.AddSingleton(Npgsql.NpgsqlDataSource.Create("Host=localhost;Database=unused"));
+        services.AddSingleton<AiSecretStore>();
+        services.AddScoped<AiProviderConfigStore>();
         services.AddScoped<OllamaAiProvider>();
         services.AddScoped<CloudAiProvider>();
         services.AddScoped<IAiProviderSettings>(_ => new FakeAiSettings(false));

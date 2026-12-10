@@ -13,6 +13,9 @@ Common statuses: 401 unsigned, 403 missing permission (`code: forbidden`) + `acc
 | `GET /api/admin/ai` | `admin` | ✓ | 403 | 403 | 403 | no |
 | `POST /api/admin/ai/test` | `admin` | ✓ | 403 | 403 | 403 | no |
 | `POST /api/admin/ai/cloud` | `admin` | ✓ | 403 | 403 | 403 | no |
+| `PUT /api/admin/ai/{local\|cloud}` (PRD v3.3) | `admin` | ✓ | 403 | 403 | 403 | no |
+| `PUT`, `DELETE /api/admin/ai/cloud/key` (PRD v3.3) | `admin` | ✓ | 403 | 403 | 403 | no |
+| `GET /api/admin/ai/{local\|cloud}/models` (PRD v3.3) | `admin` | ✓ | 403 | 403 | 403 | no |
 | `GET /api/admin/provider` | `admin` | ✓ | 403 | 403 | 403 | **yes** (unchanged Demo 1) |
 
 `GET /api/system/status` `modules`:
@@ -98,6 +101,46 @@ Body remains `{ question, from?, to?, categoryId? }`. Behavior = today’s `POST
 ```
 
 Never `apiKey`. Endpoint strings must not include userinfo or query secrets (strip if present). Non-admin: 403.
+
+PRD v3.3 adds, without changing the fields above: top-level `apiTypes` (`["openai-chat"]`),
+`efforts` (`["", "none", "minimal", "low", "medium", "high"]`) and `keyStorageAvailable`; per provider
+`apiType`, `effort` and `fromUi` (true when Settings → AI saved its fields); on `cloud`, `keyPresent`
+and `keySource` (`ui` | `env` | `none`). Still never the key.
+
+## §3a. Provider settings — `PUT /api/admin/ai/{local|cloud}` (PRD v3.3)
+
+```json
+{ "name": "openrouter", "apiType": "openai-chat", "endpoint": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat", "effort": "high" }
+```
+
+Saved to `install_setting` as `ai.{target}.{name|api_type|endpoint|model|effort}`; saved values
+override `AiProvider__*` / `LocalAi__*`, which stay the fallback. 400 with a Persian `message` when a
+field is invalid: blank name or model, an API type other than `openai-chat`, an unknown effort, or an
+endpoint that is not absolute http(s) or carries user info, a query or a fragment. The `local`
+endpoint must also be a private host (loopback or private IP, a single-label Docker name, or a
+`.local`/`.internal`/`.lan`/`.localhost` name), so a public service is reachable only as `cloud`,
+behind the owner approval. 200: the §3 shape
+plus `message`. For `cloud`, a new name or endpoint (case-insensitive, trailing `/` ignored) sets
+`ai.cloud.enabled=false` and deletes the approval note, by and at, in the same transaction (F12 AC7);
+the message says so. Audit `settings.ai_provider.changed` `op=save` with name, redacted endpoint,
+model, effort and `approvalWithdrawn`.
+
+`effort`, when not empty, is sent as `reasoning_effort` and raises `max_tokens` from 800 to 4000.
+
+## §3b. Cloud key — `PUT` / `DELETE /api/admin/ai/cloud/key` (PRD v3.3)
+
+`PUT { "apiKey": "…" }` writes the key, encrypted with ASP.NET Data Protection, to
+`AiSecrets__Directory/ai-cloud-key` (compose: the `zharfa-secrets` volume, which also holds the key
+ring). Never the database or a backup. 409 when `AiSecrets__Directory` is unset; 400 for an empty key
+or one with whitespace. `DELETE` removes the file; an `AiProvider__ApiKey` from `.env`, if set, is
+then the key again. Both return the §3 shape plus `message`, never the key. Audit `op=key_save`,
+`key_replace` or `key_delete`, never the value.
+
+## §3c. Model list — `GET /api/admin/ai/{local|cloud}/models` (PRD v3.3)
+
+`GET {endpoint}/models` (a trailing `/chat/completions` is dropped) with the saved key, 10 s timeout.
+200 `{ "ok": true, "models": ["…"], "message": "…" }` sorted, at most 500; on failure `ok: false`,
+`models: []` and a scrubbed Persian message.
 
 ## §4. Connection test — `POST /api/admin/ai/test`
 

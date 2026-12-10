@@ -8,7 +8,7 @@
   never replacing it and never writing to it.
 - **Name:** the project is **Zharfa**; older PRDs carry the working product
   name "Pharmacy Analytics". Use *Zharfa* in repo docs, cards and commit messages.
-- **Scope authority:** `zharfa-prd.md` (v3.2, 2026-12-10) governs all work
+- **Scope authority:** `zharfa-prd.md` (v3.3, 2026-12-10) governs all work
   after Demo 1: three releases (1 Vendors & Purchasing — detailed; 2 Pharmacy
   Sales and 3 Warehouse — outlined) on read-only Mabna data. Its phase plan
   `zharfa-prd.phases.md` orders Release 1 into feature runs
@@ -63,7 +63,9 @@
   "data unavailable" rather than guessing. Facts stay separate from
   interpretation.
 - Secrets (AI keys, DB credentials) live in server env / Docker secrets only —
-  never in the frontend bundle, the repo, or logs.
+  never in the frontend bundle, the repo, or logs. Exception (PRD v3.3): the
+  cloud AI key an Admin saves in Settings → AI, encrypted in the api's
+  `zharfa-secrets` volume — never the database, backups, or any response.
 - Real and synthetic data never mix: production installs show real data only;
   demo installs label everything as demonstration data; the AI uses one
   dataset per install. Real Mabna data leaves the company site on the

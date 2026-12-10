@@ -1,7 +1,7 @@
 # Product Requirements Document: Zharfa
 
-**Version:** 3.2
-**Date:** 2026-12-10 (v3.1: 2026-11-29; v3.0: 2026-11-16)
+**Version:** 3.3
+**Date:** 2026-12-10 (v3.2: 2026-12-10; v3.1: 2026-11-29; v3.0: 2026-11-16)
 **Status:** Governing — confirmed in discovery 2026-11-16; Release 1 detailed, Releases 2–3 outlined
 **Author:** PRD Writer Agent, based on discovery with Emad Poursina
 **Supersedes:** [`docs/prd-archive/PRD-v1.1.md`](docs/prd-archive/PRD-v1.1.md) (vision reference) and [`docs/prd-archive/zharfa-demo1-prd.md`](docs/prd-archive/zharfa-demo1-prd.md) v2.0 (Demo 1 history)
@@ -9,6 +9,7 @@
 **Phase plan:** [`zharfa-prd.phases.md`](./zharfa-prd.phases.md) (Release 1)
 **v3.1 change (2026-11-29):** Release 1 no longer deploys to a company LAN server. It runs on the manager's Windows laptop with a local copy of the data. The manager refreshes that copy with "Sync now" while on the company LAN (about monthly), then uses Zharfa off-site, disconnected from Mabna. The owner accepts that real data leaves the site on this laptop, protected by the Zharfa sign-in only. The manager is the only live user, and the AI uses the cloud provider with aggregates only. Affected: F1, F12, F18, §4, §8, §9, §11, §12, §13 and Phase 7.
 **v3.2 change (2026-12-10):** By owner decision, real data may also be used on development machines. A developer may restore a dump of the real install into a local development stack (`make load-real`) to build and test against it. That stack runs in `demo` mode with `ASPNETCORE_ENVIRONMENT=Development`, which skips the data-mode mismatch check. Data integrity in development is not a goal. Real data still never reaches the repo, and production installs keep the full data-mode gate. Affected: F3, §9, R7, A2.
+**v3.3 change (2026-12-10):** The Admin may configure both AI providers from Settings → AI instead of only through the install's `.env`: name, endpoint, API type (OpenAI-compatible chat completions only in Release 1), model and reasoning effort, plus save, replace, test and delete of the cloud provider's key. Saved keys live in an encrypted key file in a server-only volume, outside the database and its backups, and are never returned to any client; `.env` values stay the fallback. Changing the cloud provider's name or endpoint withdraws the owner approval and turns the cloud provider off until a new approval note is recorded. Affected: F12, §8.
 
 ---
 
@@ -81,7 +82,7 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 
 ### Journey 4: Admin configures the AI provider
 
-1. Admin opens Settings → AI and sees the providers and their connection test. The local model stays the code default.
+1. Admin opens Settings → AI and sees the providers and their connection test. The local model stays the code default. The Admin can edit each provider's name, endpoint, API type, model and reasoning effort, and save, replace, test or delete the cloud key there (v3.3); the local provider may only point at this machine or the private network.
 2. On the manager's laptop install, the Admin enables the cloud provider after recording owner approval; the screen states that only aggregated results are sent. The laptop is too weak to host a local model (v3.1).
 
 ## 5. Feature Set
@@ -291,7 +292,9 @@ Release 1 requirements (F1–F18) are binding for the phase plan. Release 2–3 
 2. THE System SHALL include a benchmark procedure that runs a fixed Persian purchasing question set against two to three candidate local models on the target server and records accuracy and response time.
 3. WHERE an Admin enables the cloud provider, THE System SHALL require an owner-approval note and SHALL send only aggregated tool results, never raw rows or personal data.
 4. WHEN an Admin runs a connection test, THE System SHALL report success or the failure reason without exposing keys.
-5. THE System SHALL keep provider keys in server environment or Docker secrets only and SHALL NOT return them to any client.
+5. THE System SHALL keep provider keys in server environment, Docker secrets, or the server-side encrypted key file written by the Admin UI (criterion 6) only, SHALL keep them out of the database and its backups, and SHALL NOT return them to any client or write them to logs or audit entries.
+6. WHEN an Admin edits a provider in Settings → AI, THE System SHALL let the Admin set its name, endpoint, API type, model and reasoning effort, and save, replace, test or delete the cloud provider's key; values saved there override the install's environment values, and the environment stays the fallback. *(v3.3)*
+7. IF an Admin changes the cloud provider's name or endpoint while the cloud provider is enabled, THEN THE System SHALL turn the cloud provider off and SHALL require a new owner-approval note before it answers again. *(v3.3)*
 
 *v3.1 note:* The Release 1 laptop install runs the cloud provider (criterion 3), approved by the owner, because the laptop cannot host a Persian-capable local model. The local provider stays the code default for future server installs. Without internet access the assistant reports that it is unavailable, and dashboards keep working.
 
@@ -395,7 +398,7 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | Security | Transport | Localhost only, no network listener; TLS on the Mabna connection where Mabna's SQL Server supports it |
 | Security | Authorization | Server-side permission checks on every API; direct-API negative tests per role |
 | Security | Data at rest | Owner-accepted: real data on the laptop is protected by the Zharfa sign-in only (no disk or database encryption required in Release 1) |
-| Security | Secrets | Laptop server env or Docker secrets only (Mabna read-only login, cloud AI key); never in frontend bundle, repo, or logs |
+| Security | Secrets | Laptop server env or Docker secrets (Mabna read-only login, cloud AI key), or for the cloud AI key the encrypted key file the Admin UI writes to a server-only volume (v3.3); never in frontend bundle, repo, database, backups, or logs |
 | Privacy | Cloud AI | Off by default in code; enabled on the laptop install with recorded owner approval; aggregates only |
 | Integrity | Reconciliation | API totals equal direct-source totals for every reconciled metric; mismatch blocks sign-off |
 | Scalability | Concurrent users (Release 1) | 1 (the manager), plus the Admin for maintenance |

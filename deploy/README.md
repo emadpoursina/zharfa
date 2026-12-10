@@ -246,9 +246,11 @@ documents every key with an empty value:
 - `AI_PROVIDER_NAME`: Display name of the cloud AI provider (e.g. OpenAI).
 - `AI_PROVIDER_ENDPOINT`: API base URL including any `/v1` path (e.g. `https://api.openai.com/v1`).
 - `AI_PROVIDER_MODEL`: Model identifier (e.g. `gpt-4o-mini`).
+- `AI_PROVIDER_EFFORT` / `LOCAL_AI_EFFORT`: optional reasoning effort (`none`, `minimal`, `low`, `medium`, `high`), sent as `reasoning_effort`; blank = not sent.
 - `AI_PROVIDER_API_KEY`: API secret key.
-  * Note: Provider configuration is env-only; an admin-only redacted status endpoint (`GET /api/admin/provider`, demo mode only in this phase) returns `name`, `endpoint`, `model`, and `configured` status, and NEVER the secret key.
-  * The local Ollama seam is an interface only (never implemented in Demo 1).
+  * These `AI_PROVIDER_*` / `LOCAL_AI_*` values are the fallback. An Admin can override every field, and save, replace, test or delete the cloud key, in Settings → AI (`#/settings/ai`, PRD v3.3). Those fields go to `install_setting`; the key goes, encrypted with ASP.NET Data Protection, to the api's `zharfa-secrets` volume (`AiSecrets__Directory=/var/lib/zharfa/secrets`), never to the database or a backup, and is never returned to the browser. Deleting the saved key falls back to `AI_PROVIDER_API_KEY`.
+  * The volume also holds the Data Protection key ring, so sign-in sessions and the saved key survive restarts and updates. `zharfa.sh reset` (`down -v`) removes it: save the key again afterwards.
+  * Changing the cloud provider's name or endpoint while it is enabled turns it off and clears the owner approval; enable it again with a new approval note.
 - `INVENTORY_LOW_STOCK_THRESHOLD`: Optional threshold for low-stock inventory alerts (default `10`, one server-side threshold for all products).
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: PostgreSQL connection credentials.
 - `ZHARFA_PORT`: Published port for the reverse proxy (default `8080`). It is bound to `127.0.0.1` only, so no other machine on the network can connect (laptop install, PRD v3.1 F18).
@@ -299,7 +301,7 @@ never in the repository or a synced cloud folder.
   ```bash
   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.ollama.yml --profile ollama up -d
   ```
-- Admins configure AI providers and run connection tests via `#/settings/ai` (`GET/POST /api/admin/ai*`).
+- Admins configure AI providers (name, endpoint, API type, model, effort, cloud key), list models and run connection tests via `#/settings/ai` (`/api/admin/ai*`, contract: [api.md §3–§5](../specs/006-local-ai-purchasing/contracts/api.md)).
 - The default model is selected via the documented benchmark procedure:
   * Benchmark procedure & criteria: [contracts/benchmark.md](../specs/006-local-ai-purchasing/contracts/benchmark.md)
   * Pinned 7–8B candidate models: `qwen2:7b`, `qwen2.5:7b`, `llama3.1:8b` (research R24).

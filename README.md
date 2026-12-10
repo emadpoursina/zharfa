@@ -69,7 +69,7 @@ write to Mabna; development uses the offline simulator in `deploy/mabna-sim/`.
 
 - **Local default:** The AI assistant runs by default on a local model on the company server (`LocalAi__*`), with an optional sibling Ollama compose file (`deploy/docker-compose.ollama.yml`).
 - **Purchasing Assistant (`#/assistant`):** Available to users with the `ai.query` permission (`management`, `purchasing`, `finance`). Answers Persian purchasing questions citing period, filters, and source metric from allowlisted read-only tools.
-- **Admin AI settings (`#/settings/ai`):** Administrators view redacted provider status, run connection tests, and can opt in to cloud AI only with a recorded owner-approval note (`ai.cloud.approval_note`).
+- **Admin AI settings (`#/settings/ai`):** Administrators edit each provider's name, endpoint, API type (OpenAI-compatible), model and reasoning effort, save/replace/test/delete the cloud key (stored encrypted outside the database, never shown), list models, run connection tests, and opt in to cloud AI only with a recorded owner-approval note (`ai.cloud.approval_note`). Changing the cloud provider's name or endpoint withdraws that approval (PRD v3.3).
 - **Benchmark:** Model selection procedure and records in [`contracts/benchmark.md`](specs/006-local-ai-purchasing/contracts/benchmark.md) and [`quickstart.md`](specs/006-local-ai-purchasing/quickstart.md).
 - **Spec:** [`specs/006-local-ai-purchasing/`](specs/006-local-ai-purchasing/).
 

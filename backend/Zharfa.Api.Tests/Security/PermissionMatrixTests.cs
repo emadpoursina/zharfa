@@ -83,6 +83,10 @@ public class PermissionMatrixTests
         ["AiAdminController.GetStatus"] = [Permissions.Admin],
         ["AiAdminController.Test"] = [Permissions.Admin],
         ["AiAdminController.SetCloud"] = [Permissions.Admin],
+        ["AiAdminController.SaveProvider"] = [Permissions.Admin],
+        ["AiAdminController.SaveCloudKey"] = [Permissions.Admin],
+        ["AiAdminController.DeleteCloudKey"] = [Permissions.Admin],
+        ["AiAdminController.ListModels"] = [Permissions.Admin],
 
         ["AdminController.GetProviderStatus"] = [Permissions.Admin],
         ["AdminController.GetReconciliation"] = [Permissions.Admin],
