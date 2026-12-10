@@ -37,12 +37,22 @@ public static class DataModeGate
     public static DataModeGateDecision Decide(
         string configured,
         string? stored,
-        IEnumerable<string> appliedSeedNames)
+        IEnumerable<string> appliedSeedNames,
+        bool developmentRelaxed = false)
     {
         var cfg = (configured ?? string.Empty).Trim().ToLowerInvariant();
         if (cfg != DataModeOptions.Production && cfg != DataModeOptions.Demo)
         {
             return new DataModeGateDecision(false, DataModeOptions.Validate(configured));
+        }
+
+        // Development only (ASPNETCORE_ENVIRONMENT=Development, demo mode): the
+        // database may hold any data, including a restored production dump, so
+        // developers can load real data for testing. Production installs never
+        // reach this branch.
+        if (developmentRelaxed && cfg == DataModeOptions.Demo)
+        {
+            return DataModeGateDecision.Ok;
         }
 
         var seeds = (appliedSeedNames ?? Enumerable.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
@@ -84,7 +94,8 @@ public static class DataModeGate
         IConfiguration configuration,
         DataModeOptions dataMode,
         ILogger logger,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool developmentRelaxed = false)
     {
         var connectionString = configuration.GetConnectionString("Zharfa");
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -131,7 +142,14 @@ public static class DataModeGate
                 System.StringComparer.Ordinal);
         var appliedSeedNames = seeds.Where(seedFileNames.Contains).ToList();
 
-        var decision = Decide(dataMode.Mode, stored, appliedSeedNames);
+        var decision = Decide(dataMode.Mode, stored, appliedSeedNames, developmentRelaxed);
+        if (developmentRelaxed && decision.Allowed && !string.IsNullOrWhiteSpace(stored)
+            && !string.Equals(stored.Trim(), dataMode.Mode, System.StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning("Development data-mode relaxation: database holds '{Stored}' data, running in '{Mode}' mode.",
+                stored.Trim(), dataMode.Mode);
+        }
+
         if (!decision.Allowed)
         {
             logger.LogCritical("Data mode gate refused startup: {Error}", RedactionHelper.Scrub(decision.Error));

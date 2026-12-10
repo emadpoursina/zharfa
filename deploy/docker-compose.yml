@@ -39,11 +39,16 @@ services:
       # Also read by `docker compose run --rm api reconcile purchasing …` (spec 003, T056).
       Zharfa__DataMode: ${ZHARFA_DATA_MODE:?set ZHARFA_DATA_MODE in deploy/.env (production or demo)}
       ConnectionStrings__Zharfa: "Host=db;Port=5432;Database=${POSTGRES_DB:-zharfa};Username=${POSTGRES_USER:-zharfa};Password=${POSTGRES_PASSWORD}"
-      # Single AI provider for Demo 1; values come from deploy/.env only.
+      # Cloud AI provider defaults from deploy/.env. Settings → AI may override every field and
+      # save its own key (PRD v3.3); these values stay the fallback.
       AiProvider__Name: ${AI_PROVIDER_NAME:-}
       AiProvider__Endpoint: ${AI_PROVIDER_ENDPOINT:-}
       AiProvider__Model: ${AI_PROVIDER_MODEL:-}
+      AiProvider__Effort: ${AI_PROVIDER_EFFORT:-}
       AiProvider__ApiKey: ${AI_PROVIDER_API_KEY:-}
+      # Server-only folder (named volume below) for the key saved in Settings → AI, encrypted with
+      # Data Protection, and its key ring. Never in the database, so never in a backup.
+      AiSecrets__Directory: /var/lib/zharfa/secrets
       # Flow E Development capture: compose must include deploy/docker-compose.9router.yml;
       # probe http://shared_9router:20128/v1 from the api container before enable+chat.
       AiProvider__CapturePath: ${AiProvider__CapturePath:-}
@@ -51,6 +56,7 @@ services:
       LocalAi__Name: ${LOCAL_AI_NAME:-ollama}
       LocalAi__Endpoint: ${LOCAL_AI_ENDPOINT:-}
       LocalAi__Model: ${LOCAL_AI_MODEL:-}
+      LocalAi__Effort: ${LOCAL_AI_EFFORT:-}
       Inventory__LowStockThreshold: ${INVENTORY_LOW_STOCK_THRESHOLD:-10}
       # Mabna read-only source (spec 002/003). Unset = connector and sync stay disabled; the API still starts.
       # Values come from deploy/.env only. The file paths are container paths under the read-only mount below.
@@ -82,6 +88,8 @@ services:
       # Container clock in Tehran time, matching the default Sync__TimeZone (Asia/Tehran).
       TZ: Asia/Tehran
     volumes:
+      # AI key file and Data Protection key ring (AiSecrets__Directory); kept across updates, removed by `reset`.
+      - zharfa-secrets:/var/lib/zharfa/secrets
       # Backup folder on the host, outside the database volume (ZHARFA_BACKUP_DIR; default deploy/backups, gitignored).
       - type: bind
         source: ${ZHARFA_BACKUP_DIR:-./backups}
@@ -141,3 +149,4 @@ services:
 
 volumes:
   zharfa-postgres:
+  zharfa-secrets:

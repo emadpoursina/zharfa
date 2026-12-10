@@ -1,40 +1,34 @@
 namespace Zharfa.Api.Ai;
 
-using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Configuration;
 
 /// <summary>
 /// Local AI provider implementation using OpenAI-compatible protocol (e.g. Ollama /v1).
-/// Configured via LocalAi__* environment settings. No local API key required.
+/// Settings come from Settings → AI, falling back to LocalAi__* environment settings
+/// (<see cref="AiProviderConfigStore"/>). No local API key.
 /// </summary>
-public class OllamaAiProvider : IAiProvider
+public class OllamaAiProvider(
+    OpenAiCompatibleChatClient chatClient,
+    AiProviderConfigStore configStore) : IAiProvider
 {
-    private readonly OpenAiCompatibleChatClient _chatClient;
-    private readonly string _name;
-    private readonly string _endpoint;
-    private readonly string _model;
+    private AiProviderConfig Config => configStore.GetLocal();
 
-    public OllamaAiProvider(
-        OpenAiCompatibleChatClient chatClient,
-        IConfiguration configuration)
+    public bool IsConfigured
     {
-        _chatClient = chatClient;
-
-        var configuredName = configuration["LocalAi:Name"] ?? configuration["LocalAi__Name"];
-        _name = string.IsNullOrWhiteSpace(configuredName) ? "ollama" : configuredName.Trim();
-        _endpoint = configuration["LocalAi:Endpoint"] ?? configuration["LocalAi__Endpoint"] ?? string.Empty;
-        _model = configuration["LocalAi:Model"] ?? configuration["LocalAi__Model"] ?? string.Empty;
+        get
+        {
+            var c = Config;
+            return !string.IsNullOrWhiteSpace(c.Endpoint) && !string.IsNullOrWhiteSpace(c.Model);
+        }
     }
 
-    public bool IsConfigured =>
-        !string.IsNullOrWhiteSpace(_endpoint) &&
-        !string.IsNullOrWhiteSpace(_model);
-
-    public ProviderStatus GetStatus() =>
-        new ProviderStatus(_name, OpenAiCompatibleChatClient.RedactEndpoint(_endpoint), _model, IsConfigured);
+    public ProviderStatus GetStatus()
+    {
+        var c = Config;
+        return new ProviderStatus(c.Name, OpenAiCompatibleChatClient.RedactEndpoint(c.Endpoint), c.Model, IsConfigured);
+    }
 
     public async Task<AiTurn> CompleteAsync(
         IReadOnlyList<AiMessage> messages,
@@ -46,7 +40,8 @@ public class OllamaAiProvider : IAiProvider
             throw new AiException("سرویس هوش مصنوعی محلی پیکربندی نشده است.");
         }
 
-        return await _chatClient.CompleteAsync(_endpoint, _model, apiKey: null, messages, tools, ct);
+        var c = Config;
+        return await chatClient.CompleteAsync(c.Endpoint, c.Model, apiKey: null, messages, tools, ct, c.Effort);
     }
 
     public async Task ProbeLivenessAsync(CancellationToken ct)
@@ -56,6 +51,7 @@ public class OllamaAiProvider : IAiProvider
             throw new AiException("سرویس هوش مصنوعی محلی پیکربندی نشده است.");
         }
 
-        await _chatClient.ProbeLivenessAsync(_endpoint, _model, apiKey: null, ct);
+        var c = Config;
+        await chatClient.ProbeLivenessAsync(c.Endpoint, c.Model, apiKey: null, ct);
     }
 }

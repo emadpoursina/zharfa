@@ -99,6 +99,90 @@ public class OpenAiCompatibleChatClient(
         return scheme + hostAndPort + path;
     }
 
+    /// <summary>Completion budget when a reasoning effort is set (plain answers keep 800).</summary>
+    public const int ReasoningMaxTokens = 4000;
+
+    /// <summary>
+    /// The model-list URL for an endpoint base: a trailing "/chat/completions" is dropped,
+    /// then "/models" is appended (OpenAI-compatible GET /v1/models).
+    /// </summary>
+    public static string ResolveModelsEndpoint(string endpoint)
+    {
+        var trimmed = (endpoint ?? string.Empty).Trim().TrimEnd('/');
+        if (trimmed.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[..^"/chat/completions".Length];
+        }
+        return trimmed + "/models";
+    }
+
+    /// <summary>
+    /// Lists the model ids an OpenAI-compatible endpoint offers (GET /models, <c>data[].id</c>),
+    /// sorted, at most 500. Errors carry a scrubbed Persian reason only.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ListModelsAsync(string endpoint, string? apiKey, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            throw new AiException("آدرس سرویس هوش مصنوعی پیکربندی نشده است.");
+        }
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(10));
+
+        try
+        {
+            var client = httpClientFactory.CreateClient("ai");
+            using var request = new HttpRequestMessage(HttpMethod.Get, ResolveModelsEndpoint(endpoint));
+            if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+            }
+
+            using var response = await client.SendAsync(request, cts.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                logger.LogWarning("AI provider model list returned HTTP status {StatusCode}", (int)response.StatusCode);
+                throw new AiException($"فهرست مدل‌ها دریافت نشد (کد وضعیت: {(int)response.StatusCode})");
+            }
+
+            var body = await response.Content.ReadAsStringAsync(cts.Token);
+            return ParseModelIds(body);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new AiException("پاسخ سرویس هوش مصنوعی به دلیل اتمام زمان مهلت دریافت نشد (timeout).");
+        }
+        catch (Exception ex) when (ex is not AiException)
+        {
+            logger.LogWarning("AI provider model list failed [{ExceptionType}]", ex.GetType().Name);
+            throw new AiException("خطا در دریافت فهرست مدل‌ها از سرویس هوش مصنوعی.", ex);
+        }
+    }
+
+    public static IReadOnlyList<string> ParseModelIds(string body)
+    {
+        using var doc = JsonDocument.Parse(body);
+        var ids = new SortedSet<string>(StringComparer.Ordinal);
+        if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+            doc.RootElement.TryGetProperty("data", out var data) &&
+            data.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in data.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object &&
+                    item.TryGetProperty("id", out var id) &&
+                    id.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(id.GetString()))
+                {
+                    ids.Add(id.GetString()!);
+                    if (ids.Count >= 500) break;
+                }
+            }
+        }
+        return [.. ids];
+    }
+
     public async Task ProbeLivenessAsync(
         string endpoint,
         string model,
@@ -148,7 +232,8 @@ public class OpenAiCompatibleChatClient(
         string? apiKey,
         IReadOnlyList<AiMessage> messages,
         IReadOnlyList<AiToolSpec> tools,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? reasoningEffort = null)
     {
         var client = httpClientFactory.CreateClient("ai");
         var resolvedUrl = ResolveEndpoint(endpoint);
@@ -214,6 +299,14 @@ public class OpenAiCompatibleChatClient(
             ["temperature"] = 0,
             ["max_tokens"] = 800
         };
+
+        // Reasoning effort (PRD v3.3, F12 AC6): sent only when set. Reasoning tokens count
+        // against max_tokens on most endpoints, so the budget grows with it.
+        if (!string.IsNullOrWhiteSpace(reasoningEffort))
+        {
+            payloadDict["reasoning_effort"] = reasoningEffort.Trim();
+            payloadDict["max_tokens"] = ReasoningMaxTokens;
+        }
 
         if (tools != null && tools.Count > 0)
         {

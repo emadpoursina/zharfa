@@ -22,6 +22,12 @@ Everything lives in one folder, `C:\Zharfa` below:
 | `state\update-status.json` | progress of the last update |
 | `state\update.log` | update log |
 
+Two Docker volumes sit outside this folder: `zharfa_zharfa-postgres` (the
+database) and `zharfa_zharfa-secrets` (the cloud AI key saved in Settings → AI,
+encrypted, plus the key ring that protects it and the sign-in sessions). Updates
+and rollbacks keep both; a rollback restores the database only, so a key saved
+from the UI stays as it is. The secrets volume is never part of a backup.
+
 `ZHARFA_BACKUP_DIR` and `ZHARFA_MABNA_CONFIG_DIR` may be set in `config\.env`,
 but only as absolute paths (each release lives in its own folder, so a relative
 path would point somewhere new after every update). Inside `config\.env` the map

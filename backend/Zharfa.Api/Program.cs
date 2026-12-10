@@ -12,6 +12,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Zharfa.Api.Ai;
@@ -170,6 +171,17 @@ else
     });
 }
 
+// Data Protection: protects the sign-in cookie and the cloud AI key saved from Settings → AI
+// (PRD v3.3). With AiSecrets__Directory set, the key ring lives in that server-only volume so
+// both survive restarts and updates; it is never part of the database or its backups.
+var dataProtection = builder.Services.AddDataProtection().SetApplicationName("zharfa");
+var aiSecretsDirectory = AiSecretStore.ResolveDirectory(builder.Configuration, builder.Environment.ContentRootPath);
+if (aiSecretsDirectory is not null)
+{
+    dataProtection.PersistKeysToFileSystem(new DirectoryInfo(AiSecretStore.KeyRingDirectory(aiSecretsDirectory)));
+}
+builder.Services.AddSingleton<AiSecretStore>();
+builder.Services.AddScoped<AiProviderConfigStore>();
 builder.Services.AddSingleton<OpenAiCompatibleChatClient>();
 builder.Services.AddSingleton<AiQuestionGate>();
 builder.Services.AddScoped<AiProviderSettings>();
@@ -231,7 +243,8 @@ await Zharfa.Api.Data.MigrationRunner.RunAsync(app.Configuration, app.Logger);
 
 // Data-mode gate: record the mode on first start; refuse a mode flip or a
 // production install that still carries demo seed files (FR-020/FR-021).
-await DataModeGate.RunAsync(app.Configuration, dataMode, app.Logger);
+await DataModeGate.RunAsync(app.Configuration, dataMode, app.Logger,
+    developmentRelaxed: app.Environment.IsDevelopment());
 
 // Developer CLI: reconcile purchasing (FR-017). It returns its exit code (0 pass, 1 mismatch, 2 error)
 // before the first-run accounts, startup recovery and the web pipeline run, so the CLI never marks a

@@ -132,6 +132,19 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   return handleResponse<T>(res);
 }
 
+export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  return handleResponse<T>(res);
+}
+
 export async function apiDelete<T = void>(path: string): Promise<T> {
   const res = await fetch(path, {
     method: 'DELETE',
@@ -931,21 +944,49 @@ export function postPurchasingChat(question: string): Promise<PurchasingChatResp
   return apiPost<PurchasingChatResponse>('/api/ai/chat', { question });
 }
 
+export type AiTarget = 'local' | 'cloud';
+
 export interface AiProviderConfig {
   name: string;
   endpoint: string;
   model: string;
+  apiType: string;
+  effort: string;
+  /** True when Settings → AI saved this provider's fields (else they come from the server .env). */
+  fromUi: boolean;
   configured: boolean;
   isDefault?: boolean;
   enabled?: boolean;
   ownerApprovalRecorded?: boolean;
+  /** Cloud only. The key itself is never sent to the browser. */
+  keyPresent?: boolean;
+  keySource?: 'ui' | 'env' | 'none';
 }
 
 export interface AiSettingsResponse {
-  answeringProvider: 'local' | 'cloud';
+  answeringProvider: AiTarget;
   aggregatesOnlyNotice: string;
+  apiTypes: string[];
+  efforts: string[];
+  keyStorageAvailable: boolean;
   local: AiProviderConfig;
   cloud: AiProviderConfig;
+  /** Present on responses to a change. */
+  message?: string;
+}
+
+export interface AiProviderEdit {
+  name: string;
+  apiType: string;
+  endpoint: string;
+  model: string;
+  effort: string;
+}
+
+export interface AiModelListResponse {
+  ok: boolean;
+  models: string[];
+  message: string;
 }
 
 export interface AiTestResponse {
@@ -963,6 +1004,22 @@ export function testAiProvider(target: 'local' | 'cloud'): Promise<AiTestRespons
 
 export function setAiCloud(enabled: boolean, ownerApprovalNote?: string): Promise<AiSettingsResponse> {
   return apiPost<AiSettingsResponse>('/api/admin/ai/cloud', { enabled, ownerApprovalNote });
+}
+
+export function saveAiProvider(target: AiTarget, edit: AiProviderEdit): Promise<AiSettingsResponse> {
+  return apiPut<AiSettingsResponse>(`/api/admin/ai/${target}`, edit);
+}
+
+export function saveAiCloudKey(apiKey: string): Promise<AiSettingsResponse> {
+  return apiPut<AiSettingsResponse>('/api/admin/ai/cloud/key', { apiKey });
+}
+
+export function deleteAiCloudKey(): Promise<AiSettingsResponse> {
+  return apiDelete<AiSettingsResponse>('/api/admin/ai/cloud/key');
+}
+
+export function listAiModels(target: AiTarget): Promise<AiModelListResponse> {
+  return apiGet<AiModelListResponse>(`/api/admin/ai/${target}/models`);
 }
 
 // ---------------------------------------------------------------------------
