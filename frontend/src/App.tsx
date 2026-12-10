@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ChangePassword } from './pages/ChangePassword';
 import { DataModeBadge } from './components/DataModeBadge';
 import { DemoDataBanner } from './components/DemoDataBanner';
 import { LastSyncIndicator } from './components/LastSyncIndicator';
 import { StaleDataNotice } from './components/StaleDataNotice';
 import { NoAccess } from './components/NoAccess';
+import { Sidebar, SidebarMenuButton, type IconName, type SidebarGroup } from './components/Sidebar';
 import { AuditLog } from './pages/AuditLog';
 import { DataQuality } from './pages/DataQuality';
 import { DataSync } from './pages/DataSync';
@@ -57,21 +58,33 @@ const VIEW_HASH: Record<ViewId, string> = {
 const VIEW_TABS: ReadonlyArray<{
   id: ViewId;
   label: string;
+  icon: IconName;
+  /** Sidebar group the view is listed under. */
+  group: NavGroupId;
   isVisible: (modules: SystemModules) => boolean;
 }> = [
-  { id: 'overview', label: 'نمای کلی خرید', isVisible: (modules) => modules.overview },
-  { id: 'vendors', label: 'تأمین‌کنندگان', isVisible: (modules) => modules.purchasingReports },
-  { id: 'financials', label: 'اطلاعات مالی تأمین‌کنندگان', isVisible: (modules) => modules.vendorFinancials },
-  { id: 'reports', label: 'گزارش‌های خرید', isVisible: (modules) => modules.purchasingReports },
-  { id: 'compare', label: 'مقایسه تأمین‌کنندگان', isVisible: (modules) => modules.purchasingReports },
-  { id: 'assistant', label: 'دستیار هوشمند خرید', isVisible: (modules) => modules.ai },
-  { id: 'saved', label: 'گزارش‌های ذخیره‌شده', isVisible: (modules) => modules.savedReports },
-  { id: 'dataSync', label: 'تنظیمات ← همگام‌سازی داده', isVisible: (modules) => modules.dataSync },
-  { id: 'users', label: 'تنظیمات ← کاربران و نقش‌ها', isVisible: (modules) => modules.users },
-  { id: 'audit', label: 'تنظیمات ← گزارش رویدادها', isVisible: (modules) => modules.auditLog },
-  { id: 'dataQuality', label: 'تنظیمات ← کیفیت داده', isVisible: (modules) => modules.dataQuality },
-  { id: 'aiSettings', label: 'تنظیمات ← هوش مصنوعی', isVisible: (modules) => modules.aiSettings },
-  { id: 'demo', label: 'صفحات نمایشی', isVisible: (modules) => modules.demoPages },
+  { id: 'overview', label: 'نمای کلی خرید', icon: 'overview', group: 'main', isVisible: (modules) => modules.overview },
+  { id: 'vendors', label: 'تأمین‌کنندگان', icon: 'vendors', group: 'main', isVisible: (modules) => modules.purchasingReports },
+  { id: 'financials', label: 'اطلاعات مالی تأمین‌کنندگان', icon: 'financials', group: 'main', isVisible: (modules) => modules.vendorFinancials },
+  { id: 'reports', label: 'گزارش‌های خرید', icon: 'reports', group: 'main', isVisible: (modules) => modules.purchasingReports },
+  { id: 'compare', label: 'مقایسه تأمین‌کنندگان', icon: 'compare', group: 'main', isVisible: (modules) => modules.purchasingReports },
+  { id: 'assistant', label: 'دستیار هوشمند خرید', icon: 'assistant', group: 'main', isVisible: (modules) => modules.ai },
+  { id: 'saved', label: 'گزارش‌های ذخیره‌شده', icon: 'saved', group: 'main', isVisible: (modules) => modules.savedReports },
+  { id: 'dataSync', label: 'همگام‌سازی داده', icon: 'sync', group: 'settings', isVisible: (modules) => modules.dataSync },
+  { id: 'users', label: 'کاربران و نقش‌ها', icon: 'users', group: 'settings', isVisible: (modules) => modules.users },
+  { id: 'audit', label: 'گزارش رویدادها', icon: 'audit', group: 'settings', isVisible: (modules) => modules.auditLog },
+  { id: 'dataQuality', label: 'کیفیت داده', icon: 'quality', group: 'settings', isVisible: (modules) => modules.dataQuality },
+  { id: 'aiSettings', label: 'هوش مصنوعی', icon: 'ai', group: 'settings', isVisible: (modules) => modules.aiSettings },
+  { id: 'demo', label: 'صفحات نمایشی', icon: 'demo', group: 'demo', isVisible: (modules) => modules.demoPages },
+];
+
+type NavGroupId = 'main' | 'settings' | 'demo';
+
+/** Sidebar groups in order; a group with no visible view is left out. */
+const NAV_GROUPS: ReadonlyArray<{ id: NavGroupId; title: string | null }> = [
+  { id: 'main', title: null },
+  { id: 'settings', title: 'تنظیمات' },
+  { id: 'demo', title: 'نمایشی' },
 ];
 
 type ViewTab = (typeof VIEW_TABS)[number];
@@ -146,6 +159,8 @@ function App() {
   const [hash, setHash] = useState(() => window.location.hash);
   const [forbidden, setForbidden] = useState(false);
   const [vendorTarget, setVendorTarget] = useState<VendorTarget | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   const isSignedIn = user !== null;
   // A session whose password must change first sees only the change-password screen (research R6).
@@ -274,6 +289,11 @@ function App() {
       ? requestedTab
       : visibleTabs[0] ?? null;
   const showNoAccess = !mustChangePassword && (forbidden || requestedDenied);
+  const navGroups: SidebarGroup<ViewId>[] = NAV_GROUPS.map((group) => ({
+    title: group.title,
+    items: visibleTabs.filter((tab) => tab.group === group.id),
+  })).filter((group) => group.items.length > 0);
+  const showSidebar = Boolean(status) && !mustChangePassword;
 
   return (
     <div className="min-h-screen flex flex-col bg-gray-50 text-gray-900" dir="rtl">
@@ -297,93 +317,87 @@ function App() {
           />
         </main>
       ) : (
-        <div className="flex-1 flex flex-col">
-          <header className="bg-white border-b border-gray-200 px-6 py-4 shadow-xs">
-            <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-              <div>
-                <h1 className="text-xl font-bold text-gray-900">زارفا — سامانه تحلیلی</h1>
-                <p className="text-xs text-gray-500">داشبورد هوشمند شرکت پخش دارویی</p>
-              </div>
+        <div className="flex-1 flex items-stretch">
+          {showSidebar && (
+            <Sidebar
+              groups={navGroups}
+              currentId={showNoAccess ? null : currentTab?.id ?? null}
+              onSelect={navigateTo}
+              mobileOpen={menuOpen}
+              onMobileClose={closeMenu}
+            />
+          )}
 
-              <div className="flex items-center gap-4">
-                {status && <DataModeBadge dataLabel={status.dataLabel} />}
-
-                {(status || statusFailed) && (
-                  <LastSyncIndicator
-                    lastSuccessfulSync={status?.lastSuccessfulSync ?? null}
-                    isUnknown={status === null}
-                  />
-                )}
-
-                <div className="text-left sm:text-right">
-                  <div className="text-sm font-semibold text-gray-800">{user.username}</div>
-                  <div className="text-xs text-gray-500">
-                    نقش:{' '}
-                    <span className="font-medium text-blue-700">{user.roleLabel}</span>
+          <div className="flex-1 min-w-0 flex flex-col">
+            <header className="bg-white border-b border-gray-200 px-6 py-4 shadow-xs">
+              <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2">
+                  {showSidebar && <SidebarMenuButton onClick={() => setMenuOpen(true)} />}
+                  <div>
+                  <h1 className="text-xl font-bold text-gray-900">زارفا — سامانه تحلیلی</h1>
+                  <p className="text-xs text-gray-500">داشبورد هوشمند شرکت پخش دارویی</p>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  disabled={loggingOut}
-                  className="px-3 py-1.5 text-xs sm:text-sm font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition disabled:opacity-60 cursor-pointer"
-                >
-                  {loggingOut ? 'در حال خروج...' : 'خروج'}
-                </button>
+                <div className="flex items-center gap-4">
+                  {status && <DataModeBadge dataLabel={status.dataLabel} />}
+
+                  {(status || statusFailed) && (
+                    <LastSyncIndicator
+                      lastSuccessfulSync={status?.lastSuccessfulSync ?? null}
+                      isUnknown={status === null}
+                    />
+                  )}
+
+                  <div className="text-left sm:text-right">
+                    <div className="text-sm font-semibold text-gray-800">{user.username}</div>
+                    <div className="text-xs text-gray-500">
+                      نقش:{' '}
+                      <span className="font-medium text-blue-700">{user.roleLabel}</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    disabled={loggingOut}
+                    className="px-3 py-1.5 text-xs sm:text-sm font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {loggingOut ? 'در حال خروج...' : 'خروج'}
+                  </button>
+                </div>
               </div>
-            </div>
-          </header>
+            </header>
 
-          <main className="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
-            {mustChangePassword ? (
-              <ChangePassword mustChange onDone={handlePasswordChanged} />
-            ) : (
-              <>
-                {statusFailed && (
-                  <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
-                    وضعیت سامانه در دسترس نیست. صفحه را دوباره بارگذاری کنید.
-                  </p>
-                )}
+            <main className="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
+              {mustChangePassword ? (
+                <ChangePassword mustChange onDone={handlePasswordChanged} />
+              ) : (
+                <>
+                  {statusFailed && (
+                    <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+                      وضعیت سامانه در دسترس نیست. صفحه را دوباره بارگذاری کنید.
+                    </p>
+                  )}
 
-                {status?.dataStale && (
-                  <StaleDataNotice ageDays={status.dataAgeDays} staleAfterDays={status.staleAfterDays} />
-                )}
+                  {status?.dataStale && (
+                    <StaleDataNotice ageDays={status.dataAgeDays} staleAfterDays={status.staleAfterDays} />
+                  )}
 
-                {!status && !statusFailed && (
-                  <p className="text-sm text-gray-600">در حال بارگذاری وضعیت سامانه...</p>
-                )}
+                  {!status && !statusFailed && (
+                    <p className="text-sm text-gray-600">در حال بارگذاری وضعیت سامانه...</p>
+                  )}
 
-                {status && (
-                  <>
-                    <nav aria-label="بخش‌های سامانه" className="flex flex-wrap gap-2">
-                      {visibleTabs.map((tab) => {
-                        const active = currentTab?.id === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            aria-current={active ? 'page' : undefined}
-                            onClick={() => navigateTo(tab.id)}
-                            className={`px-3 py-1.5 text-sm font-medium rounded-lg border transition cursor-pointer ${
-                              active
-                                ? 'bg-blue-600 text-white border-blue-600'
-                                : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        );
-                      })}
-                    </nav>
-
-                    {showNoAccess && <NoAccess />}
-                    {!showNoAccess && currentTab && renderView(currentTab.id, status, { vendorTarget, openVendor, dataQualityTypes: typesFromHash(hash) })}
-                  </>
-                )}
-              </>
-            )}
-          </main>
+                  {status && (
+                    <>
+                      {showNoAccess && <NoAccess />}
+                      {!showNoAccess && currentTab && renderView(currentTab.id, status, { vendorTarget, openVendor, dataQualityTypes: typesFromHash(hash) })}
+                    </>
+                  )}
+                </>
+              )}
+            </main>
+          </div>
         </div>
       )}
     </div>
