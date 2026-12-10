@@ -27,6 +27,8 @@ services:
     restart: unless-stopped
 
   api:
+    # Release bundles (deploy/release) strip `build:` and pin the tag to the bundle version.
+    image: zharfa-api:${ZHARFA_VERSION:-dev}
     build:
       context: ..
       dockerfile: backend/Dockerfile
@@ -127,6 +129,7 @@ services:
     restart: unless-stopped
 
   web:
+    image: zharfa-web:${ZHARFA_VERSION:-dev}
     build:
       context: ..
       dockerfile: deploy/web/Dockerfile

@@ -7,6 +7,9 @@
 #   backup-agent.sh once [reason]    make one backup now (helper: zharfa.sh/ps1 backup)
 #   backup-agent.sh list             list backup files, newest first
 #   backup-agent.sh restore <file>   restore a backup into the Zharfa database (API must be stopped)
+#   backup-agent.sh restore-replace <file>
+#                                    replace the whole database with a backup (API must be stopped);
+#                                    used by the release updater's rollback (deploy/release/zharfa.ps1)
 #
 # The API asks for a backup by writing /backups/.requests/<id>.req (content: the
 # reason, e.g. pre-sync or manual); the agent answers with <id>.done (the file name)
@@ -95,6 +98,46 @@ restore() {
   pg_restore --clean --if-exists --no-owner --single-transaction --dbname="$PGDATABASE" "$DIR/$file"
 }
 
+# Rollback restore: unlike `restore`, the result holds nothing the backup does not
+# (a failed update may have created tables that `pg_restore --clean` would leave behind,
+# and a later migration would then trip over them). The backup is restored into a new
+# database first; only when that succeeded is it swapped in by renaming, so a failed
+# restore leaves the current database as it was. The replaced database is kept as
+# <db>_replaced until the next restore-replace, for diagnosis.
+restore_replace() {
+  file=$(basename "${1:-}")
+  case "$file" in
+    zharfa-*.dump) ;;
+    *) echo "usage: backup-agent.sh restore-replace zharfa-<...>.dump" >&2; exit 2 ;;
+  esac
+  if [ ! -f "$DIR/$file" ]; then
+    echo "no such backup: $file" >&2
+    exit 2
+  fi
+  db="$PGDATABASE"
+  staging="${db}_restore"
+  replaced="${db}_replaced"
+  admin() { psql --no-psqlrc -v ON_ERROR_STOP=1 -q -d postgres "$@"; }
+  echo "restoring $file into a new database ..."
+  admin -c "DROP DATABASE IF EXISTS \"$staging\" WITH (FORCE)" || exit 1
+  admin -c "CREATE DATABASE \"$staging\" TEMPLATE template0" || exit 1
+  if ! pg_restore --no-owner --single-transaction --dbname="$staging" "$DIR/$file"; then
+    admin -c "DROP DATABASE IF EXISTS \"$staging\" WITH (FORCE)"
+    echo "restore failed; database $db left as it was" >&2
+    exit 1
+  fi
+  echo "swapping the restored database in ..."
+  admin -c "DROP DATABASE IF EXISTS \"$replaced\" WITH (FORCE)" || exit 1
+  admin -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$db' AND pid <> pg_backend_pid()" >/dev/null || exit 1
+  admin -c "ALTER DATABASE \"$db\" RENAME TO \"$replaced\"" || exit 1
+  if ! admin -c "ALTER DATABASE \"$staging\" RENAME TO \"$db\""; then
+    admin -c "ALTER DATABASE \"$replaced\" RENAME TO \"$db\""
+    echo "swap failed; database $db left as it was" >&2
+    exit 1
+  fi
+  echo "restored $file (previous database kept as $replaced)"
+}
+
 case "${1:-serve}" in
   serve) serve ;;
   once) prepare; make_backup "${2:-manual}" ;;
@@ -102,5 +145,6 @@ case "${1:-serve}" in
           printf '%s  %s bytes\n' "$(basename "$f")" "$(wc -c < "$f" | tr -d ' ')"
         done ;;
   restore) restore "${2:-}" ;;
-  *) echo "usage: backup-agent.sh {serve|once [reason]|list|restore <file>}" >&2; exit 2 ;;
+  restore-replace) restore_replace "${2:-}" ;;
+  *) echo "usage: backup-agent.sh {serve|once [reason]|list|restore <file>|restore-replace <file>}" >&2; exit 2 ;;
 esac

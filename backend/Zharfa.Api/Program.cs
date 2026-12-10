@@ -322,6 +322,8 @@ app.MapGet("/api/health", () => Results.Ok(new
 {
     status = "ok",
     component = "zharfa-api",
+    // Release version of this install (deploy/release); the updater checks it after an update.
+    version = Zharfa.Api.Platform.AppVersion.Current,
     demoData = dataMode.IsDemo,
 }));
 

@@ -42,12 +42,40 @@ simulator source map and allowlist. Production mode never adds that override.
 Requires `deploy/mabna-sim/generated/purchase-source-map.json` and
 `allowlist.txt` (see `deploy/mabna-sim/README.md`).
 
+## Release bundles (the manager's laptop)
+
+The laptop runs prebuilt images from a release bundle, not a source checkout:
+no build tools or internet are needed there, and updates are one step.
+
+```bash
+./deploy/release/build-release.sh 1.4.0          # -> dist/release/zharfa-1.4.0.zip (linux/amd64)
+```
+
+- The version (`x.y.z` or `x.y.z-pre`) is stamped into both images (label
+  `org.opencontainers.image.version`) and the API assembly; `GET /api/health`
+  reports it as `version` (a source build reports `0.0.0-dev`).
+- The script refuses a dirty working tree (`--allow-dirty` marks the commit
+  `-dirty` in the manifest), builds for `linux/amd64` (`--platform` to change) and
+  checks the images' platform and version label. The SDK and Node stages run
+  on the build machine's own platform, so an Apple Silicon Mac builds without emulation.
+- The bundle's `docker-compose.yml` is generated from `deploy/docker-compose.yml`
+  (no second copy to maintain): `build:` removed, image tags pinned to the
+  version, `pull_policy: never`. Compose project `zharfa` and volume
+  `zharfa-postgres` are unchanged, so a checkout install's data carries over.
+- `--include-postgres` adds `postgres:18-alpine` for a machine that has never pulled it.
+- The bundle never holds `.env`, mabna-config contents or backups (checked before zipping);
+  `.dockerignore` keeps them, and host `bin/obj/node_modules`, out of the build context.
+
+Install, update (non-interactive, status file, automatic rollback), the desktop
+**Zharfa update** shortcut and the one-time move from a checkout:
+`deploy/release/README.md` (shipped inside every bundle).
+
 ## Install (manual)
 
 ```bash
 cp deploy/.env.example deploy/.env   # then set POSTGRES_PASSWORD, ZHARFA_DATA_MODE, and the AI provider values
 docker compose -f deploy/docker-compose.yml up --build -d
-curl -s http://localhost:8080/api/health   # proxied to the API health endpoint
+curl -s http://localhost:8080/api/health   # proxied to the API health endpoint; reports status, version, demoData
 ```
 
 Open http://localhost:8080. What you see depends on the data mode (below): the

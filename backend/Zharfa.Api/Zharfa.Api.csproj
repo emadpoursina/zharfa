@@ -6,6 +6,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Zharfa.Api</RootNamespace>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Release version, reported by /api/health. The release build passes -p:Version=<x.y.z>
+         (deploy/release/build-release.sh); a plain build reports 0.0.0-dev. No commit hash suffix. -->
+    <Version>0.0.0-dev</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>

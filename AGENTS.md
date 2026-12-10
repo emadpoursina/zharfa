@@ -33,6 +33,8 @@
   `.pi/prompts/speckit.*.md`. `scratch/` is for throwaway notes and is
   gitignored. Spec 002 adds `deploy/mabna-sim/` (offline Mabna SQL Server
   simulator, synthetic data) and `backend/Zharfa.Api.Tests` (xunit tests).
+  `deploy/release/` builds the laptop's release bundles (`build-release.sh`)
+  and holds the install helper that runs and updates them (`zharfa.ps1`).
 
 ## Workflow
 
@@ -97,6 +99,12 @@
   the Admin) use it; the AI runs on the cloud provider, aggregates only, with
   owner approval. Data at rest is protected by the Zharfa sign-in only, an
   owner-accepted risk (PRD v3.1).
+- The laptop runs a release bundle (prebuilt images, `deploy/release/README.md`),
+  not a source checkout. Updates go through `zharfa.ps1 update`, which is
+  non-interactive, writes `state/update-status.json`, and rolls back (database
+  included, from the `pre-update` backup) when the new version is not healthy.
+  Keep that contract stable: a future in-app update button calls the same script.
+  Database migrations stay forward-only; a bundle older than the install is refused.
 
 ## Repository commands
 
@@ -111,6 +119,7 @@ docker compose -f deploy/docker-compose.mabna-sim.yml up -d       # Mabna simula
 make up                                                           # ./deploy/zharfa.sh up (demo: + mabna-sim + purchasing-dev)
 make down                                                         # same as ./deploy/zharfa.sh down (stops, keeps data)
 dotnet test backend/Zharfa.Api.Tests                              # backend unit tests (no DB or network)
+./deploy/release/build-release.sh <x.y.z>                         # laptop release bundle -> dist/release/zharfa-<x.y.z>.zip
 ```
 
 - The tester runs `.ainative/project.yaml` `validation_commands`; workers do

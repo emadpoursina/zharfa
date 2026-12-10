@@ -1,0 +1,20 @@
+# Docker build context for backend/Dockerfile and deploy/web/Dockerfile (context: repo root).
+# Host build output must not overwrite what the image restores/installs itself
+# (a host obj/ breaks `dotnet publish -a`, host node_modules are the wrong platform),
+# and install data or secrets must never enter a build context.
+.git
+**/bin
+**/obj
+**/node_modules
+frontend/dist
+dist
+scratch
+deploy/.env
+deploy/.env.*
+deploy/backups
+deploy/mabna-config
+deploy/mabna-sim/generated
+specs/*/evidence
+**/*.dump
+**/*.pem
+**/*.key
