@@ -96,6 +96,20 @@ public class DataModeTests
     }
 
     [Fact]
+    public void Development_demo_accepts_a_database_with_another_stored_mode()
+    {
+        Assert.False(DataModeGate.Decide("demo", "production", Array.Empty<string>()).Allowed);
+        Assert.True(DataModeGate.Decide("demo", "production", Array.Empty<string>(), developmentRelaxed: true).Allowed);
+    }
+
+    [Fact]
+    public void Development_relaxation_never_allows_production_with_seed_data()
+    {
+        var decision = DataModeGate.Decide("production", "demo", new[] { "02b-seed.sql" }, developmentRelaxed: true);
+        Assert.False(decision.Allowed);
+    }
+
+    [Fact]
     public void Production_with_seed_names_recorded_is_refused()
     {
         var decision = DataModeGate.Decide(

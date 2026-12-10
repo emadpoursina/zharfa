@@ -1,13 +1,14 @@
 # Product Requirements Document: Zharfa
 
-**Version:** 3.1
-**Date:** 2026-11-29 (v3.0: 2026-11-16)
+**Version:** 3.2
+**Date:** 2026-12-10 (v3.1: 2026-11-29; v3.0: 2026-11-16)
 **Status:** Governing — confirmed in discovery 2026-11-16; Release 1 detailed, Releases 2–3 outlined
 **Author:** PRD Writer Agent, based on discovery with Emad Poursina
 **Supersedes:** [`docs/prd-archive/PRD-v1.1.md`](docs/prd-archive/PRD-v1.1.md) (vision reference) and [`docs/prd-archive/zharfa-demo1-prd.md`](docs/prd-archive/zharfa-demo1-prd.md) v2.0 (Demo 1 history)
 **Product direction from:** [`docs/prd-archive/prd-direction-three-releases.md`](docs/prd-archive/prd-direction-three-releases.md) ("Approved Project Direction"), reconciled with Demo 1 and spec 002 findings
 **Phase plan:** [`zharfa-prd.phases.md`](./zharfa-prd.phases.md) (Release 1)
 **v3.1 change (2026-11-29):** Release 1 no longer deploys to a company LAN server. It runs on the manager's Windows laptop with a local copy of the data. The manager refreshes that copy with "Sync now" while on the company LAN (about monthly), then uses Zharfa off-site, disconnected from Mabna. The owner accepts that real data leaves the site on this laptop, protected by the Zharfa sign-in only. The manager is the only live user, and the AI uses the cloud provider with aggregates only. Affected: F1, F12, F18, §4, §8, §9, §11, §12, §13 and Phase 7.
+**v3.2 change (2026-12-10):** By owner decision, real data may also be used on development machines. A developer may restore a dump of the real install into a local development stack (`make load-real`) to build and test against it. That stack runs in `demo` mode with `ASPNETCORE_ENVIRONMENT=Development`, which skips the data-mode mismatch check. Data integrity in development is not a goal. Real data still never reaches the repo, and production installs keep the full data-mode gate. Affected: F3, §9, R7, A2.
 
 ---
 
@@ -91,7 +92,7 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 |---|---------|-------------|----------|
 | F1 | Mabna purchase-data sync | Read-only full load, incremental "sync now" (run on the company LAN), and an optional nightly schedule, for vendors, products, purchase documents and returns into PostgreSQL | P0 |
 | F2 | Purchase metric definitions and reconciliation | Documented purchase formulas (net, gross, returns, VAT) with an API-vs-Mabna reconciliation gate | P0 |
-| F3 | Demo-data mode | Production installs show real data only; synthetic Demo 1 data and pages exist only in demo installs | P0 |
+| F3 | Demo-data mode | Production installs show real data only; synthetic Demo 1 data and pages exist only in demo installs. Development stacks may load a real dump (v3.2) | P0 |
 | F4 | Overview dashboard (purchasing) | Company overview with Release 1 purchasing KPIs and last-sync time | P0 |
 | F5 | Vendor directory and profile | List and search vendors; per-vendor profile with purchase summary and history | P0 |
 | F6 | Purchasing reports | Purchases by vendor, product, and category; trends; most purchased products; returns; transaction history | P0 |
@@ -413,7 +414,7 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | Database | PostgreSQL (reporting copy + app data) | Locked; reserved SourceRecord/SyncJob/SyncLog tables already exist for the sync |
 | Source connector | Microsoft.Data.SqlClient read-only connector (spec 002 code) | Already built with allowlist, SELECT-only guard, and write checks; tested against the simulator |
 | Sync scheduler | .NET hosted background service | No new dependency for a nightly job at this data volume (largest table ~416k rows); disabled on the laptop install |
-| Dev source | `deploy/mabna-sim/` SQL Server simulator with synthetic data | Real data never reaches development machines or the repo; schema captured as metadata only |
+| Dev source | `deploy/mabna-sim/` SQL Server simulator with synthetic data; optionally a restored dump of the real install (`make load-real`, v3.2) | Real data never reaches the repo; schema captured as metadata only |
 | AI (code default) | Local model via Ollama behind the existing `IAiProvider` | Default for future server installs |
 | AI (laptop install) | Existing cloud provider, aggregates only | The laptop cannot host a local model; enabled with owner approval |
 | Excel export | Server-side .xlsx library (for example ClosedXML, MIT) | Exports must be permission-checked and audited server-side; final choice justified in the phase's plan |
@@ -459,10 +460,10 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | R6 | Data is up to a month old between visits | Medium | Last-sync time on every page, stale-data notice after 35 days, sync on every company visit |
 | R9 | Laptop loss or theft exposes real company data; the Zharfa sign-in is the only protection (no disk encryption) | High | Accepted by the owner (confirmed 2026-11-29); the signed record goes in the go-live checklist; Release 1 syncs purchasing and vendor-financial data only; strong Admin and manager passwords |
 | R10 | Cloud AI needs internet and sends aggregates outside the company | Medium | Owner approval recorded; aggregates only (F12); the assistant reports unavailability offline and dashboards still work |
-| R7 | Development cannot see real data off-site | Medium | Simulator with synthetic data; aggregate control totals only with owner approval; reconciliation on-site |
+| R7 | Real data on development machines may be lost or exposed with the machine (v3.2) | Medium | Accepted by the owner (2026-12-10); dumps stay outside the repo (`deploy/backups` is gitignored); development uses the synthetic simulator by default; reconciliation sign-off still runs against Mabna on-site |
 | R8 | Scope growth from new report requests during Release 1 | Medium | New requests go to a report catalogue and a later phase or release |
 | A1 | The manager's laptop runs Windows with Docker Desktop and, on the company LAN, can reach Mabna's SQL Server | — | Confirmed 2026-11-29: Docker Desktop runs on the laptop, no paid licence needed, Mabna reachable over wired LAN only |
-| A2 | Real company data leaves the site only on the manager's laptop, by owner decision (v3.1); it never reaches development machines or the repo | — | Recorded in the go-live checklist; aggregates-only cloud AI (F12) |
+| A2 | Real company data leaves the site on the manager's laptop (v3.1) and, as restored dumps, on development machines (v3.2), by owner decision; it never reaches the repo | — | Recorded in the go-live checklist; aggregates-only cloud AI (F12) |
 
 ## 13. Open Questions
 

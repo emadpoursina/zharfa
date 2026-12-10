@@ -231,7 +231,8 @@ await Zharfa.Api.Data.MigrationRunner.RunAsync(app.Configuration, app.Logger);
 
 // Data-mode gate: record the mode on first start; refuse a mode flip or a
 // production install that still carries demo seed files (FR-020/FR-021).
-await DataModeGate.RunAsync(app.Configuration, dataMode, app.Logger);
+await DataModeGate.RunAsync(app.Configuration, dataMode, app.Logger,
+    developmentRelaxed: app.Environment.IsDevelopment());
 
 // Developer CLI: reconcile purchasing (FR-017). It returns its exit code (0 pass, 1 mismatch, 2 error)
 // before the first-run accounts, startup recovery and the web pipeline run, so the CLI never marks a

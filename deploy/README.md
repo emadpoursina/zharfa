@@ -92,6 +92,15 @@ Compose refuses to start the stack without it, and the API refuses to start when
 - `demo`: the synthetic demonstration install. Every page, report and AI answer is labeled as demonstration data.
   Seeds (demo accounts, synthetic data) apply here only.
 
+**Development exception:** when the API runs with `ASPNETCORE_ENVIRONMENT=Development` in `demo` mode,
+the database may hold any data, including a restored production dump, and the mode-mismatch refusal
+is skipped (a warning is logged). This lets developers test with real data. Production installs
+(`ASPNETCORE_ENVIRONMENT=Production`) keep the full gate.
+
+Load the newest real dump (from `~/zharfa-real-backups`, or `make load-real REAL_DUMP_DIR=<folder>`)
+into the development database with `make load-real`. It starts the stack, then replaces the
+database contents (the current development data is backed up first as `pre-restore`).
+
 The mode is stored in the database on first start. A later start with a different
 `ZHARFA_DATA_MODE` is refused: an existing install cannot be flipped from the outside.
 Use a fresh database (`./deploy/zharfa.sh reset`, which deletes data) to change it.
