@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased] - Manager-laptop update from a link
+### Added
+- Settings → به‌روزرسانی برنامه: paste a Google Drive or HTTPS zip link (or use a zip already on the Desktop/Downloads) and run the existing `zharfa.ps1` updater via a `zharfa:` protocol, with no file server.
+### Changed
+- `zharfa.ps1 update-latest` also finds `zharfa-*.zip` on the Desktop and in Downloads, starts Docker Desktop if it is stopped, and `install-shortcut` registers the protocol.
+
 ## [Unreleased] - Zharfa Release 1, Phase 5: AI Reports, Saved Reports, and Excel Export
 ### Added
 - Dynamic AI reports (F14): assistant returns a server-built Persian table and optional bar chart (inline SVG) for ranking and comparison purchasing questions; canonical top-10 products over the last six Jalali months matches live reports.

@@ -105,7 +105,8 @@
   not a source checkout. Updates go through `zharfa.ps1 update`, which is
   non-interactive, writes `state/update-status.json`, and rolls back (database
   included, from the `pre-update` backup) when the new version is not healthy.
-  Keep that contract stable: a future in-app update button calls the same script.
+  Keep that contract stable: Settings → به‌روزرسانی برنامه launches the same
+  script via the `zharfa:` protocol (`update-url` / `update-latest`).
   Database migrations stay forward-only; a bundle older than the install is refused.
 
 ## Repository commands

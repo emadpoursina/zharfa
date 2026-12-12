@@ -35,10 +35,20 @@ and allowlist paths stay container paths (`/etc/zharfa/mabna/...`).
 
 ## Updating
 
-1. Copy the new `zharfa-<version>.zip` into `C:\Zharfa\bundles\`.
-2. Double-click **Zharfa update** on the desktop (created once with
-   `zharfa.ps1 install-shortcut`). It updates to the newest bundle in `bundles\`
-   when it is newer than the installed version, and leaves the window open with the result.
+No file server is required. You upload `zharfa-<version>.zip` somewhere the
+manager can open (Google Drive with "Anyone with the link", or any HTTPS
+direct zip URL) and send her the link.
+
+**In the app (after this helper is installed):** Settings → به‌روزرسانی برنامه.
+She pastes the link and clicks دریافت و به‌روزرسانی. Windows asks to open the
+Zharfa helper; she confirms. The helper downloads the zip, updates, and rolls
+back by itself if the new version is not healthy.
+
+**Without the in-app page (this helper only):** she downloads the zip to the
+Desktop or Downloads, then double-clicks **Zharfa update**. The shortcut also
+still looks in `C:\Zharfa\bundles\`.
+
+`install-shortcut` registers the `zharfa:` protocol the Settings page uses.
 
 The same from a prompt, with any bundle path:
 

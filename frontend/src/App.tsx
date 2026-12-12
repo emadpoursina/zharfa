@@ -19,6 +19,7 @@ import { Vendors, type VendorTarget } from './pages/Vendors';
 import { VendorFinancials } from './pages/VendorFinancials';
 import { Assistant } from './pages/Assistant';
 import { AiSettings } from './pages/AiSettings';
+import { AppUpdate } from './pages/AppUpdate';
 import { Login } from './pages/Login';
 import {
   FORBIDDEN_EVENT,
@@ -32,7 +33,7 @@ import {
   type SystemStatus,
 } from './services/api';
 
-type ViewId = 'overview' | 'vendors' | 'financials' | 'reports' | 'compare' | 'assistant' | 'saved' | 'dataSync' | 'users' | 'audit' | 'dataQuality' | 'aiSettings' | 'demo';
+type ViewId = 'overview' | 'vendors' | 'financials' | 'reports' | 'compare' | 'assistant' | 'saved' | 'dataSync' | 'users' | 'audit' | 'dataQuality' | 'aiSettings' | 'appUpdate' | 'demo';
 
 /** Hash route of each view (contracts/api.md §8). */
 const VIEW_HASH: Record<ViewId, string> = {
@@ -48,6 +49,7 @@ const VIEW_HASH: Record<ViewId, string> = {
   audit: '#/settings/audit',
   dataQuality: '#/settings/data-quality',
   aiSettings: '#/settings/ai',
+  appUpdate: '#/settings/update',
   demo: '#/demo',
 };
 
@@ -75,6 +77,7 @@ const VIEW_TABS: ReadonlyArray<{
   { id: 'audit', label: 'گزارش رویدادها', icon: 'audit', group: 'settings', isVisible: (modules) => modules.auditLog },
   { id: 'dataQuality', label: 'کیفیت داده', icon: 'quality', group: 'settings', isVisible: (modules) => modules.dataQuality },
   { id: 'aiSettings', label: 'هوش مصنوعی', icon: 'ai', group: 'settings', isVisible: (modules) => modules.aiSettings },
+  { id: 'appUpdate', label: 'به‌روزرسانی برنامه', icon: 'update', group: 'settings', isVisible: (modules) => modules.overview },
   { id: 'demo', label: 'صفحات نمایشی', icon: 'demo', group: 'demo', isVisible: (modules) => modules.demoPages },
 ];
 
@@ -144,6 +147,8 @@ function renderView(id: ViewId, status: SystemStatus, context: ViewContext) {
       return <DataQuality focusTypes={context.dataQualityTypes} />;
     case 'aiSettings':
       return <AiSettings />;
+    case 'appUpdate':
+      return <AppUpdate />;
     case 'demo':
       // Demo 1 AI chat is shown only on demo pages (research R7).
       return <Dashboard demoChatEnabled={status.modules.demoPages} />;

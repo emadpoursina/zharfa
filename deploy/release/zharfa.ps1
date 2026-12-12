@@ -19,8 +19,10 @@
 #   zharfa.ps1 restore <file>           replace the database with a backup (asks first)
 #   zharfa.ps1 update <bundle.zip|folder> [-AllowDowngrade]
 #                                       non-interactive update; rolls back by itself on failure
-#   zharfa.ps1 update-latest            update to the newest bundle in bundles\ (if newer)
-#   zharfa.ps1 install-shortcut         put a "Zharfa update" shortcut on the desktop (Windows)
+#   zharfa.ps1 update-latest            newest zharfa-*.zip in bundles\, Desktop, or Downloads
+#   zharfa.ps1 update-url <https-url>   download a zip (Google Drive or direct) and update
+#   zharfa.ps1 protocol <zharfa:...>    used by Settings -> Update (custom protocol)
+#   zharfa.ps1 install-shortcut         desktop shortcut + zharfa: protocol (Windows)
 #
 # update writes state\update-status.json as it goes:
 #   updating -> backing-up -> loading -> starting -> done
@@ -32,7 +34,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('up', 'down', 'restart', 'status', 'logs', 'version', 'backup', 'backups', 'restore',
-        'update', 'update-latest', 'install-shortcut')]
+        'update', 'update-latest', 'update-url', 'protocol', 'install-shortcut')]
     [string]$Command = 'status',
     [Parameter(Position = 1)]
     [string]$Path = '',
@@ -409,8 +411,7 @@ function Invoke-Update {
     try {
         # --- preflight: nothing on the running install changes here
         Set-ComposeEnvironment
-        $info = Invoke-Native -Exe 'docker' -Arguments @('info', '--format', '{{.ServerVersion}}') -Quiet
-        if ($info.ExitCode -ne 0) { throw 'Docker is not running. Start Docker Desktop and try again.' }
+        Assert-DockerRunning
 
         $expanded = Expand-Bundle $Source
         $manifest = Get-Content -LiteralPath (Join-Path $expanded.Dir 'manifest.json') -Raw | ConvertFrom-Json
@@ -532,20 +533,151 @@ function Invoke-Update {
     }
 }
 
+function Get-BundleSearchDirs {
+    $dirs = New-Object System.Collections.Generic.List[string]
+    $dirs.Add($BundlesDir)
+    try { $dirs.Add([Environment]::GetFolderPath('Desktop')) } catch { }
+    try { $dirs.Add((Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads')) } catch { }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($d in $dirs) {
+        if ($d -and (Test-Path -LiteralPath $d) -and -not $out.Contains($d)) { $out.Add($d) }
+    }
+    return $out
+}
+
 function Get-LatestBundle {
-    if (-not (Test-Path -LiteralPath $BundlesDir)) { return $null }
     $best = $null
     $bestVersion = ''
-    foreach ($f in Get-ChildItem -LiteralPath $BundlesDir -Filter 'zharfa-*.zip' -File) {
-        $v = $f.BaseName.Substring('zharfa-'.Length)
-        if ($v -notmatch $VersionPattern) { continue }
-        if (-not $best -or (Compare-Version $v $bestVersion) -gt 0) {
-            $best = $f
-            $bestVersion = $v
+    foreach ($dir in Get-BundleSearchDirs) {
+        foreach ($f in Get-ChildItem -LiteralPath $dir -Filter 'zharfa-*.zip' -File -ErrorAction SilentlyContinue) {
+            $v = $f.BaseName.Substring('zharfa-'.Length)
+            if ($v -notmatch $VersionPattern) { continue }
+            if (-not $best -or (Compare-Version $v $bestVersion) -gt 0) {
+                $best = $f
+                $bestVersion = $v
+            }
         }
     }
     if (-not $best) { return $null }
     return [pscustomobject]@{ File = $best.FullName; Version = $bestVersion }
+}
+
+function Test-DockerEngine {
+    $info = Invoke-Native -Exe 'docker' -Arguments @('info', '--format', '{{.ServerVersion}}') -Quiet
+    return ($info.ExitCode -eq 0)
+}
+
+function Assert-DockerRunning {
+    if (Test-DockerEngine) { return }
+    $exe = 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
+    if ($env:OS -eq 'Windows_NT' -and (Test-Path -LiteralPath $exe)) {
+        Write-Host 'Starting Docker Desktop...'
+        Write-Log 'Starting Docker Desktop'
+        Start-Process -FilePath $exe | Out-Null
+        $deadline = (Get-Date).AddSeconds(120)
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 3
+            if (Test-DockerEngine) { return }
+        }
+    }
+    throw 'Docker is not running. Start Docker Desktop and try again.'
+}
+
+function Get-DriveFileId {
+    param([string]$Url)
+    if ($Url -match 'drive\.google\.com/file/d/([A-Za-z0-9_-]+)') { return $Matches[1] }
+    if ($Url -match 'drive\.google\.com/open\?id=([A-Za-z0-9_-]+)') { return $Matches[1] }
+    if ($Url -match 'drive\.google\.com/.*[?&]id=([A-Za-z0-9_-]+)') { return $Matches[1] }
+    return $null
+}
+
+function ConvertFrom-UpdateProtocol {
+    param([string]$Raw)
+    if (-not $Raw) { return $null }
+    $text = $Raw.Trim().Trim('"')
+    if ($text -match '^zharfa:/{0,2}update-latest/?$') {
+        return [pscustomobject]@{ Kind = 'latest'; Url = '' }
+    }
+    if ($text -match '^zharfa:/{0,2}update\?(.*)$') {
+        foreach ($part in $Matches[1].Split('&')) {
+            $kv = $part.Split('=', 2)
+            if ($kv.Count -eq 2 -and $kv[0] -eq 'url') {
+                return [pscustomobject]@{ Kind = 'url'; Url = [Uri]::UnescapeDataString($kv[1]) }
+            }
+        }
+    }
+    if ($text -match '^https://') {
+        return [pscustomobject]@{ Kind = 'url'; Url = $text }
+    }
+    return $null
+}
+
+function Test-ZipMagic {
+    param([string]$File)
+    $fs = [System.IO.File]::OpenRead($File)
+    try {
+        $b0 = $fs.ReadByte(); $b1 = $fs.ReadByte()
+        return ($b0 -eq 0x50 -and $b1 -eq 0x4B)
+    } finally { $fs.Dispose() }
+}
+
+function Save-BundleFromUrl {
+    param([string]$Url)
+    if ($Url -notmatch '^https://') { throw 'The link must start with https://' }
+    if (-not (Test-Path -LiteralPath $BundlesDir)) { New-Item -ItemType Directory -Path $BundlesDir | Out-Null }
+    $tmp = Join-Path $BundlesDir ('.download-' + [guid]::NewGuid().ToString('n') + '.zip')
+    $fetch = $Url
+    $id = Get-DriveFileId $Url
+    if ($id) { $fetch = "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t" }
+    Write-Host "Downloading update..."
+    Write-Log "download: $fetch"
+    try {
+        Invoke-WebRequest -Uri $fetch -OutFile $tmp -UseBasicParsing -TimeoutSec 1800
+        if (-not (Test-ZipMagic $tmp)) {
+            throw 'The download was not a Zharfa zip. On Google Drive, share the file as "Anyone with the link".'
+        }
+        $dest = Join-Path $BundlesDir 'zharfa-download.zip'
+        if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force }
+        Move-Item -LiteralPath $tmp -Destination $dest
+        return $dest
+    } catch {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+        throw
+    }
+}
+
+function Register-UpdateProtocol {
+    if ($env:OS -ne 'Windows_NT') { return }
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $script = Join-Path $Root 'zharfa.ps1'
+    $cmd = '"{0}" -NoProfile -ExecutionPolicy Bypass -NoExit -File "{1}" protocol "%1"' -f $ps, $script
+    $key = 'HKCU:\Software\Classes\zharfa'
+    New-Item -Path $key -Force | Out-Null
+    Set-ItemProperty -Path $key -Name '(default)' -Value 'URL:Zharfa Update'
+    New-ItemProperty -Path $key -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
+    New-Item -Path "$key\shell\open\command" -Force | Out-Null
+    Set-ItemProperty -Path "$key\shell\open\command" -Name '(default)' -Value $cmd
+}
+
+function Invoke-UpdateFromUrl {
+    param([string]$Url)
+    $file = Save-BundleFromUrl -Url $Url
+    return Invoke-Locked { Invoke-Update -Source $file }
+}
+
+function Invoke-UpdateLatest {
+    $latest = Get-LatestBundle
+    $current = Get-InstalledVersion $CurrentFile
+    if (-not $latest) {
+        Write-Host "No zharfa-<version>.zip in bundles, Desktop, or Downloads."
+        return 2
+    }
+    if ($current -and (Compare-Version $latest.Version $current) -le 0) {
+        Write-Host "Version $current is installed; the newest bundle ($($latest.Version)) is not newer. Nothing to do."
+        return 0
+    }
+    Write-Host "Updating to $($latest.Version) from $($latest.File)"
+    return Invoke-Locked { Invoke-Update -Source $latest.File }
 }
 
 function Invoke-Locked {
@@ -576,15 +708,24 @@ try {
             $exitCode = Invoke-Locked { Invoke-Update -Source $source }
         }
         'update-latest' {
-            $latest = Get-LatestBundle
-            $current = Get-InstalledVersion $CurrentFile
-            if (-not $latest) {
-                Write-Host "No zharfa-<version>.zip in $BundlesDir."
-            } elseif ($current -and (Compare-Version $latest.Version $current) -le 0) {
-                Write-Host "Version $current is installed; the newest bundle ($($latest.Version)) is not newer. Nothing to do."
+            $exitCode = Invoke-UpdateLatest
+        }
+        'update-url' {
+            $source = if ($Bundle) { $Bundle } else { $Path }
+            if (-not $source) { Write-Host 'Usage: zharfa.ps1 update-url <https://...>'; $exitCode = 2; break }
+            $exitCode = Invoke-UpdateFromUrl -Url $source
+        }
+        'protocol' {
+            $parsed = ConvertFrom-UpdateProtocol $Path
+            if (-not $parsed) {
+                Write-Host 'This updater link is not valid.'
+                $exitCode = 2
+                break
+            }
+            if ($parsed.Kind -eq 'url') {
+                $exitCode = Invoke-UpdateFromUrl -Url $parsed.Url
             } else {
-                Write-Host "Updating to $($latest.Version) from $($latest.File)"
-                $exitCode = Invoke-Locked { Invoke-Update -Source $latest.File }
+                $exitCode = Invoke-UpdateLatest
             }
         }
         'up' {
@@ -653,10 +794,11 @@ try {
             $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
             $lnk.Arguments = '-NoProfile -ExecutionPolicy Bypass -NoExit -File "{0}" update-latest' -f (Join-Path $Root 'zharfa.ps1')
             $lnk.WorkingDirectory = $Root
-            $lnk.Description = "Update Zharfa to the newest bundle in $BundlesDir"
+            $lnk.Description = 'Update Zharfa from a zip on the Desktop, in Downloads, or in bundles'
             $lnk.Save()
+            Register-UpdateProtocol
             if (-not (Test-Path -LiteralPath $BundlesDir)) { New-Item -ItemType Directory -Path $BundlesDir | Out-Null }
-            Write-Host "Shortcut created on the desktop. Put new zharfa-<version>.zip files in $BundlesDir."
+            Write-Host "Shortcut created on the desktop. Settings -> Update can open this helper; or put zharfa-<version>.zip on the Desktop or in Downloads."
         }
     }
 } catch {
