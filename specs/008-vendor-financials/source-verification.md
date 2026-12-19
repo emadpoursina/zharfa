@@ -15,6 +15,12 @@ statuses follow the status pattern of the committed example map
 
 Verified date: Jalali `yyyy/mm/dd`, filled in when the item is checked on-site.
 
+**Status 2026-12-19 (PRD v4.0):** not verified on-site yet. The 2026-12-09 on-site visit (1405/09/18) mapped the
+purchasing items only: the on-site map has no payables entities and its balance formula is `unknown`, and the
+real install's dump of 2026-12-10 holds no payables rows. On the laptop every vendor-financial figure therefore
+shows «داده در دسترس نیست», as designed. Items 1–33 and the reconcile below are moved to the Release 2 Phase 8
+on-site visit (`zharfa-prd.phases.md` Phase 8, checklist §7.8).
+
 ## Logical items
 
 | # | Logical item | Status | Verified (Jalali) | Note |
@@ -69,7 +75,7 @@ copied into the table below** — never `system`, `source` or `difference`, and 
 
 ## On-site pass/fail
 
-Leave blank until the on-site run (US4 / Phase 7 on-site). Only pass/fail may be copied here — never real amounts.
+Leave blank until the on-site run (moved from Phase 7 to the Release 2 Phase 8 visit). Only pass/fail may be copied here — never real amounts.
 
 | Check | Result | Date (Jalali) |
 |---|---|---|
