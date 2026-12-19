@@ -77,45 +77,45 @@ Status vocabulary: `unknown` (not checked) | `candidate` (off-site candidate, un
 
 ### 7.1 Master data
 
-- [ ] **Dev** Vendor master: key column, name column, and whether an active marker exists (or none). Pass: each identified by catalog metadata; the key is unique (a duplicate-count aggregate, owner-approved).
-- [ ] **Dev** Product master: key column and name column. Pass: identified by catalog metadata; the key is unique (same rule as the vendor key).
+- [x] **Dev** Vendor master: key column, name column, and whether an active marker exists (or none). Pass: each identified by catalog metadata; the key is unique (a duplicate-count aggregate, owner-approved).
+- [x] **Dev** Product master: key column and name column. Pass: identified by catalog metadata; the key is unique (same rule as the vendor key).
 
 ### 7.2 Invoice and return headers
 
-- [ ] **Dev** Header key, document number, vendor key and document date. Pass: each identified by catalog metadata. Confirm the date format (Jalali text, Jalali integer, or Gregorian) with one owner-approved aggregate (min and max per format, not rows).
-- [ ] **Dev** Operation code that selects purchase invoices, and the one that selects purchase returns. Pass: each code confirmed with an owner-approved count per code for one period; no other code is used.
-- [ ] **Dev** Cancelled rule: a flag column with its cancelled value, or a zero-header rule. Pass: rule identified; the owner-approved count of cancelled documents per rule matches the owner's expectation.
-- [ ] **Dev** Document-level discount column on invoice and return headers. Pass: mapped, or recorded as absent (`unknown`). This decides whether the `lineAndDocument` basis below is possible.
+- [x] **Dev** Header key, document number, vendor key and document date. Pass: each identified by catalog metadata. Confirm the date format (Jalali text, Jalali integer, or Gregorian) with one owner-approved aggregate (min and max per format, not rows).
+- [x] **Dev** Operation code that selects purchase invoices, and the one that selects purchase returns. Pass: each code confirmed with an owner-approved count per code for one period; no other code is used.
+- [x] **Dev** Cancelled rule: a flag column with its cancelled value, or a zero-header rule. Pass: rule identified; the owner-approved count of cancelled documents per rule matches the owner's expectation.
+- [x] **Dev** Document-level discount column on invoice and return headers. Pass: mapped, or recorded as absent (`unknown`). This decides whether the `lineAndDocument` basis below is possible.
 
 ### 7.3 Lines
 
-- [ ] **Dev** Line key, document key (link to the header), product key and quantity. Pass: identified by catalog metadata; the document key joins each line to exactly one header type (owner-approved aggregate: count of unlinked lines is zero).
-- [ ] **Dev** Gross line amount column and its sign convention (as stored, negated, or absolute). Pass: the sign is confirmed against the owner's report total for one period (aggregate only).
-- [ ] **Dev** Line discount column and VAT column. Pass: each mapped, or recorded as absent (`unknown`).
+- [x] **Dev** Line key, document key (link to the header), product key and quantity. Pass: identified by catalog metadata; the document key joins each line to exactly one header type (owner-approved aggregate: count of unlinked lines is zero).
+- [x] **Dev** Gross line amount column and its sign convention (as stored, negated, or absolute). Pass: the sign is confirmed against the owner's report total for one period (aggregate only).
+- [x] **Dev** Line discount column and VAT column. Pass: each mapped, or recorded as absent (`unknown`).
 
 ### 7.4 Change markers, units and discount basis
 
-- [ ] **Dev** Change marker per table (row version, modified time, increasing key, or `full`). Header tables with an increasing key are read in full on every run; row-version and modified-time header tables also need a key-only read to find deletions (spec 003 Phase 13). Pass: each table has a recorded strategy; no table is left without one.
-- [ ] **Owner** Amount unit: confirm the stored amounts are Rial. Pass: the owner confirms against a report figure (aggregate only).
-- [ ] **Dev** Discount basis of Mabna's own purchase report total: `line` only, or `line` plus document discount. Pass: the basis that reproduces the owner's report total for one period. Set the map's `discountBasis` and `Purchasing__DiscountBasis` to the same value.
+- [x] **Dev** Change marker per table (row version, modified time, increasing key, or `full`). Header tables with an increasing key are read in full on every run; row-version and modified-time header tables also need a key-only read to find deletions (spec 003 Phase 13). Pass: each table has a recorded strategy; no table is left without one.
+- [x] **Owner** Amount unit: confirm the stored amounts are Rial. Pass: the owner confirms against a report figure (aggregate only).
+- [x] **Dev** Discount basis of Mabna's own purchase report total: `line` only, or `line` plus document discount. Pass: the basis that reproduces the owner's report total for one period. Set the map's `discountBasis` and `Purchasing__DiscountBasis` to the same value.
 
 ### 7.5 Allowlist and recording rules
 
-- [ ] **Dev** Every purchasing item in the on-site source map is `confirmed` or `corrected` before any sync is run against live. Pass: no item left as `candidate` or `unknown` on the items a figure needs.
-- [ ] **Dev** The live allowlist holds only the objects whose items are `confirmed` or `corrected`. Pass: no `candidate` or `unknown` object on the live allowlist.
-- [ ] **Dev** Mabna's report views that filter on `HOST_ID()` are never read: every entity in the map sets `hostFiltered: false` and none of those views is on the allowlist. Pass: grep of the map and allowlist finds none.
-- [ ] **Dev** Copy the logical statuses and the verification date into `specs/003-real-purchase-data/source-verification.md`, and the on-site reconciliation pass or fail (no amounts). Pass: the file holds logical item names only; no real names and no rows.
-- [ ] **Dev** Nothing from this section is committed. Pass: `git status` clean (section 6).
+- [x] **Dev** Every purchasing item in the on-site source map is `confirmed` or `corrected` before any sync is run against live. Pass: no item left as `candidate` or `unknown` on the items a figure needs.
+- [x] **Dev** The live allowlist holds only the objects whose items are `confirmed` or `corrected`. Pass: no `candidate` or `unknown` object on the live allowlist.
+- [x] **Dev** Mabna's report views that filter on `HOST_ID()` are never read: every entity in the map sets `hostFiltered: false` and none of those views is on the allowlist. Pass: grep of the map and allowlist finds none.
+- [x] **Dev** Copy the logical statuses and the verification date into `specs/003-real-purchase-data/source-verification.md`, and the on-site reconciliation pass or fail (no amounts). Pass: the file holds logical item names only; no real names and no rows.
+- [x] **Dev** Nothing from this section is committed. Pass: `git status` clean (section 6).
 
 ### 7.6 Phase 2 items
 
 Release 1 Phase 2 (spec 004, `specs/004-vendor-purchasing-reports/`). Run with 7.1–7.5 on the same visit. Same rules: catalog metadata only, owner-approved aggregates only, statuses recorded in the gitignored map and, as logical names only, in `specs/003-real-purchase-data/source-verification.md` (items 40–46).
 
-- [ ] **Dev** Item 40, vendor code shown to users: identify the column by catalog metadata and confirm with the owner which code users see. Pass: the column is mapped as `vendor.code` (`candidate` until confirmed); no code value is copied into the repository.
-- [ ] **Dev** Item 41, product drug group key: identify the product column that holds the group key. Pass: identified by catalog metadata; nullability recorded (NULL means uncategorized).
-- [ ] **Dev** Items 42–45, drug group master: object, key column, name column and change marker. Pass: each identified by catalog metadata; the key is unique (owner-approved duplicate-count aggregate). The object joins the live allowlist only once its items are `confirmed` or `corrected`; until then the category figures stay unavailable.
-- [ ] **Dev** Item 46, drug class second level: recorded as `unknown`. Not built in Phase 2; no check is run.
-- [ ] **Dev** The views that filter on `HOST_ID()` are never read for these items either, and none of them is added to the allowlist. Pass: grep of the map and allowlist finds none.
+- [x] **Dev** Item 40, vendor code shown to users: identify the column by catalog metadata and confirm with the owner which code users see. Pass: the column is mapped as `vendor.code` (`candidate` until confirmed); no code value is copied into the repository.
+- [x] **Dev** Item 41, product drug group key: identify the product column that holds the group key. Pass: identified by catalog metadata; nullability recorded (NULL means uncategorized).
+- [x] **Dev** Items 42–45, drug group master: object, key column, name column and change marker. Pass: each identified by catalog metadata; the key is unique (owner-approved duplicate-count aggregate). The object joins the live allowlist only once its items are `confirmed` or `corrected`; until then the category figures stay unavailable.
+- [x] **Dev** Item 46, drug class second level: recorded as `unknown`. Not built in Phase 2; no check is run.
+- [x] **Dev** The views that filter on `HOST_ID()` are never read for these items either, and none of them is added to the allowlist. Pass: grep of the map and allowlist finds none.
 
 ### 7.7 Phase 3 items (Permissions, Audit, Data Quality)
 
@@ -127,6 +127,8 @@ Release 1 Phase 3 (spec 005, `specs/005-permissions-audit-quality/`). Run with 7
 - [ ] **Dev** Purchase document number uniqueness: confirm whether purchase document numbers in Mabna are unique per document type alone or per vendor and document type. Release 1 duplicate rule DU1 partitions by `(doc_type, vendor_source_key, doc_number)`. Pass: confirmed with the owner / verified by catalog metadata and aggregates.
 
 ### 7.8 Phase 6 items (Vendor financials payables)
+
+**Not run yet (2026-12-19):** the 2026-12-09 visit covered 7.1–7.6 only. Run 7.7 and 7.8 on the Release 2 Phase 8 visit, with the Release 2 items.
 
 Release 1 Phase 6 (spec 008, `specs/008-vendor-financials/`). Run with 7.1–7.7 on the same visit. Same rules:
 catalog metadata only, owner-approved aggregates only (counts and totals the owner signs off — never a row, a

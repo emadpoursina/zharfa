@@ -8,11 +8,11 @@
   never replacing it and never writing to it.
 - **Name:** the project is **Zharfa**; older PRDs carry the working product
   name "Pharmacy Analytics". Use *Zharfa* in repo docs, cards and commit messages.
-- **Scope authority:** `zharfa-prd.md` (v3.3, 2026-12-10) governs all work
-  after Demo 1: three releases (1 Vendors & Purchasing — detailed; 2 Pharmacy
-  Sales and 3 Warehouse — outlined) on read-only Mabna data. Its phase plan
-  `zharfa-prd.phases.md` orders Release 1 into feature runs
-  (`phase: zharfa-prd.phases.md#N`). It is the only PRD in scope. Everything
+- **Scope authority:** `zharfa-prd.md` (v4.0, 2026-12-18) governs all work
+  after Demo 1: three releases (1 Vendors & Purchasing — live; 2 Pharmacy
+  Sales — detailed; 3 Warehouse — outlined) on read-only Mabna data. Its phase
+  plan `zharfa-prd.phases.md` orders Release 1 (Phases 1–7) and Release 2
+  (Phases 8–14) into feature runs (`phase: zharfa-prd.phases.md#N`). It is the only PRD in scope. Everything
   in `docs/prd-archive/` (Demo 1 PRD v2.0, PRD v1.1, the three-release
   direction draft) is history/reference and yields to `zharfa-prd.md`. Spec 002 is superseded: its connector,
   guards and simulator are the Release 1 foundation, and its receivables/cash
@@ -44,9 +44,12 @@
   state runs them for managed work.
 - For a `feature`, follow the spec/plan/tasks workflow and its reviews. A
   `change` is already specified; a `job` runs only its named skill.
-- Each Release 1 phase is done when its exit criteria in
-  `zharfa-prd.phases.md` hold; phases run strictly in order, one feature run
-  each. Release 1 is done after Phase 7 (go-live). Demo 1 was done when its
+- Each phase is done when its exit criteria in `zharfa-prd.phases.md` hold;
+  phases run strictly in order, one feature run each. Release 1 is done after
+  Phase 7 (go-live, `specs/009-laptop-go-live`; its vendor-financials on-site
+  verification moves to the Phase 8 visit and its outstanding reconciliation
+  months to Phase 14);
+  Release 2 is done after Phase 14. Demo 1 was done when its
   §4 five checks held (history).
 - Ask rather than guessing when a consequential project decision is unclear.
 - Update related project documentation when behavior or interfaces change.
@@ -94,7 +97,8 @@
   balance (Release 2, from Demo 1/spec 002). Never present one as another, and
   never present a price difference as profit.
 - Roles are permission sets enforced server-side; Release 1 seeds Admin,
-  Management, Purchasing and Finance (vendor financials: Management + Finance).
+  Management, Purchasing and Finance (vendor financials: Management + Finance);
+  Release 2 adds `Sales` (sales, pharmacy, receivables), seeded with no users.
 - Release 1 deploys to the manager's Windows laptop (Docker Desktop, localhost
   only, no network listener). The manager refreshes the data with "sync now"
   on the company LAN about monthly, then works offline. Only the manager (and
@@ -138,9 +142,9 @@ dotnet test backend/Zharfa.Api.Tests                              # backend unit
 
 - Replacing Mabna, editing operational transactions, writes to the legacy
   database, ERP functionality, automated accounting or business decisions.
-- In Release 1: sales, pharmacy, receivables and warehouse/inventory modules
-  on real data (Releases 2–3), Sales/Warehouse/Viewer roles, cross-domain
-  reports, custom PDF pipeline (browser-print only).
+- In Release 2: warehouse/inventory modules (Release 3), Warehouse/Viewer
+  roles, margin or profit from a costing method, purchasing–sales–inventory
+  reports, other users or office PCs, custom PDF pipeline (browser-print only).
 - Platform Assistant, MCP tool catalog, AI anomaly/pattern engine, Metabase
   and Wren AI.
 - Remote/VPN/internet access, native mobile apps, PWA/Capacitor packaging,
