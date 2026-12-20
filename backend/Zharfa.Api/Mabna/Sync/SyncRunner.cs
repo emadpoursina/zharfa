@@ -316,6 +316,16 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
 
         await using var detachProduct = Cmd(run.Connection, run.Tx, DetachProductSql);
         await detachProduct.ExecuteNonQueryAsync(cancellationToken);
+
+        // Phase 8 (pr-review C1, FR-008/FR-025): a synced sales line holds the same product_id FK
+        // (0012, no ON DELETE action), so a product that leaves the source must detach them too —
+        // otherwise the delete below fails on sales_line_product_id_fkey and rolls back the single
+        // sync transaction, wedging every later "Sync now" for Release 1 and Release 2 alike. The
+        // line keeps its product_source_key: RelinkAsync restores product_id when the key maps to a
+        // live product again, and a NULL product otherwise counts under «نامشخص»
+        // (sales-line-unknown-product) instead of failing the run.
+        await using var detachSalesLines = Cmd(run.Connection, run.Tx, DetachSalesLineProductSql);
+        await detachSalesLines.ExecuteNonQueryAsync(cancellationToken);
         await using var deleteProduct = Cmd(run.Connection, run.Tx, DeleteProductSql);
         return Convert.ToInt32(await deleteProduct.ExecuteScalarAsync(cancellationToken));
     }
@@ -2340,6 +2350,18 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
 
     private const string DetachProductSql = """
         UPDATE mabna.purchase_line SET product_id = NULL
+        WHERE product_id IN (SELECT p.product_id FROM mabna.product p
+                             WHERE NOT EXISTS (SELECT 1 FROM stage_product s WHERE s.source_key = p.source_key))
+        """;
+
+    /// <summary>
+    /// Phase 8 (pr-review C1): the sales_line twin of <see cref="DetachProductSql"/> — the same
+    /// absent-from-stage_product product set, so the product delete below cannot fail on
+    /// sales_line_product_id_fkey. Detached lines keep product_source_key and are re-linked by
+    /// RelinkAsync (or count under «نامشخص», sales-line-unknown-product) on the same run.
+    /// </summary>
+    private const string DetachSalesLineProductSql = """
+        UPDATE mabna.sales_line SET product_id = NULL
         WHERE product_id IN (SELECT p.product_id FROM mabna.product p
                              WHERE NOT EXISTS (SELECT 1 FROM stage_product s WHERE s.source_key = p.source_key))
         """;
