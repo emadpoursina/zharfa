@@ -43,6 +43,146 @@ DESCISH = re.compile(r"desc|dsc|note|addr|street|alley|reference|memo|comment|re
 PHONE = re.compile(r"tel|phone|mbl|mobile|fax", re.I)
 DIGITSISH = re.compile(r"zip|postal|national|nationalcode|number|no$|serial", re.I)
 
+# ---- Phase 8 (spec 010, T017): made-up sales tables of the committed example capture ----
+# Keyed ONLY on the Sim* names of deploy/mabna-sim/example/sales-source-map.example.json (never real
+# names, so on-site generation is untouched). Seeded with the demo cases the sales feature needs
+# (research R12 / tasks T017): Jalali month edges 1403/12/30 and 1404/01/01, a return dated in a
+# later month than its invoice, document + line discounts and VAT, a line without a product and a
+# document without a pharmacy (data quality), receivable rows with and without a known pharmacy,
+# Arabic yeh/keheh names next to Persian spellings, and one empty Jalali month.
+SALES_EXAMPLE = {
+    "simpharmacy": "pharmacy",
+    "simrepresentative": "representative",
+    "simsalesdoc": "salesdoc",
+    "simsalesitem": "salesline",
+    "simreceivabledoc": "receivable",
+    "simreceivablecheque": "cheque",
+}
+
+# Pharmacies 1..4 exist in the master; key 901 exists in no master (unknown bucket).
+# Arabic yeh U+064A / keheh variants sit next to the Persian spellings (data-model ingestion rule).
+SALES_PHARMACIES = [
+    (1, "داروخانه نمونه ياس"),            # Arabic yeh
+    (2, "داروخانه نمونه یاس"),            # Persian yeh, same name after normalization
+    (3, "داروخانه شبانه روزي كوثر"),      # Arabic yeh + Arabic kaf
+    (4, "داروخانه شبانه‌روزی کوه"),        # Persian keheh + ZWNJ
+]
+SALES_REPRESENTATIVES = [
+    (1, "ويژه نمونه"),                     # Arabic yeh
+    (2, "ویژه نمونه"),                     # Persian yeh
+    (3, "نماینده كاشف"),                   # Arabic kaf
+]
+
+# (doc id, kind 21 invoice / 22 return, doc number, pharmacy id or None, rep id, jalali date,
+#  document discount). Dated for the month edges: 1403/12/30 and 1404/01/01; month 1404/03 is the
+# empty month (no documents at all); the return of invoice 11 is dated a month later than it.
+# Doc 17 has no pharmacy (data quality: sales-document-unknown-pharmacy); rule "none" maps no
+# cancelled column, so a "cancelled" sales document is a deleted one (the Flow 5 script deletes it).
+SALES_DOCS = [
+    (11, 21, 1001, 1, 1, (1403, 12, 30), 0),
+    (12, 21, 1002, 2, 1, (1404, 1, 1), 500000),
+    (13, 21, 1003, 3, 2, (1404, 1, 15), 0),
+    (14, 22, 1004, 1, 1, (1404, 2, 10), 0),     # return, dated a month after invoice 11
+    (15, 22, 1005, 4, 3, (1404, 1, 20), 200000),  # return in its own later month, with doc discount
+    (16, 21, 1006, 2, 2, (1404, 4, 5), 0),
+    (17, 21, 1007, None, 1, (1404, 4, 6), 0),   # no pharmacy: unknown bucket + data quality
+    (18, 21, 1008, 901, 2, (1404, 4, 7), 0),    # pharmacy key missing from the master
+]
+
+# (line id, doc id, product id or None, qty, gross, line discount, vat). Line 304 has no product
+# (data quality: sales-line-unknown-product); doc 14 (the return) has document discount 0 while
+# doc 12/15 exercise lineAndDocument allocation.
+SALES_LINES = [
+    (301, 11, 501, 10, 12000000, 500000, 90000),
+    (302, 11, 502, 2, 8000000, 0, 60000),
+    (303, 12, 501, 5, 6000000, 100000, 45000),
+    (304, 12, None, 1, 1000000, 0, 7500),          # no product: unknown bucket + data quality
+    (305, 13, 503, 20, 4000000, 200000, 30000),
+    (306, 14, 501, 3, 3600000, 60000, 27000),      # return line
+    (307, 15, 502, 1, 2000000, 0, 15000),          # return line with document discount
+    (308, 15, 503, 2, 3000000, 100000, 22500),
+    (309, 16, 501, 4, 4800000, 0, 36000),
+    (310, 17, 502, 6, 7200000, 120000, 54000),
+    (311, 18, 503, 8, 9600000, 0, 72000),
+]
+
+# (doc id, number, pharmacy id or None, jalali date, amount, cancelled).
+SALES_RECEIVABLES = [
+    (401, "RCP-1001", 1, (1404, 1, 5), 5000000, 0),
+    (402, "RCP-1002", 2, (1404, 2, 12), 3000000, 0),
+    (403, "RCP-1003", None, (1404, 4, 2), 1500000, 0),   # no pharmacy: data quality
+    (404, "RCP-1004", 901, (1404, 4, 3), 900000, 0),     # key missing from the master: data quality
+    (405, "RCP-VOID", 3, (1404, 4, 4), 700000, 1),       # cancelled: excluded from every rule
+]
+
+# (cheque id, pharmacy id or None, jalali issue date, jalali due date, amount, type, state, cancelled).
+SALES_CHEQUES = [
+    (501, 1, (1404, 1, 10), (1404, 3, 10), 2500000, "cheque", "R", 0),
+    (502, 2, (1404, 2, 20), (1404, 5, 20), 1800000, "cheque", "P", 0),
+    (503, None, (1404, 4, 8), (1404, 6, 8), 600000, "cheque", "R", 0),   # no pharmacy: data quality
+    (504, 901, (1404, 4, 9), (1404, 7, 9), 400000, "cheque", "R", 0),    # unknown key: data quality
+    (505, 3, (1404, 4, 10), (1404, 7, 10), 300000, "cheque", "V", 1),     # cancelled
+]
+
+# ---- Phase 8 / T088: made-up Sim* purchasing tables of the committed example capture ----
+# The merged example map (purchase example deep-merged with the sales example) names the Release 1
+# product/purchase objects; the tracked example path seeds them here so a simulator built only from
+# committed files serves both release sets. Keyed ONLY on the Sim* names of
+# deploy/mabna-sim/example/purchase-source-map.example.json (never real names, so on-site generation
+# is untouched; an unrecognised shape falls back to the generic filler). Products 501-503 are the
+# SALES_LINES demo keys, so the shared master resolves them (top products, unknown-product rule);
+# every (opcode, vendor, number) is unique, so the base seed adds no DU1 duplicate group.
+PURCHASE_EXAMPLE = {
+    "simdruggroup": "group",
+    "simproduct": "product",
+    "siminvdoc": "invoice",
+    "simretdoc": "return",
+    "siminvdocitem": "line",
+}
+
+# (key, name) of the seeded drug groups.
+PURCHASE_GROUPS = [
+    (1, "گروه نمونه 1"),
+    (2, "گروه نمونه 2"),
+    (3, "گروه نمونه 3"),
+]
+
+# (key, name, group key or None) of the seeded products. Keys 1-3 serve the purchase demo lines,
+# 501-503 the sales demo lines (SALES_LINES), and key 4 carries no category (NULL join case).
+PURCHASE_PRODUCTS = [
+    (1, "کالای نمونه 1", 1),
+    (2, "کالای نمونه 2", 2),
+    (3, "کالای نمونه 3", 3),
+    (4, "کالای بدون گروه", None),
+    (501, "کالای فروش 501", 1),
+    (502, "کالای فروش 502", 2),
+    (503, "کالای فروش 503", 3),
+]
+
+# (doc id, vendor slot, jalali date, number, opcode 11 invoice / 12 return, cancelled). Slot indexes
+# the seeded vendor master rows. Doc 1003 is dated 1405/07 like its vendor's payable PAYDOC-1006 and
+# payment PAY-1006, so purchases vs payments has both sides in one month on the tracked example too
+# (on the full simulator that case comes from the gitignored purchase scenario); 1004 is cancelled
+# (excluded from every figure); the return 5001 is dated later than invoice 1001.
+PURCHASE_DOCS = [
+    (1001, 0, (1403, 12, 30), "P-1001", 11, 0),
+    (1002, 1, (1404, 1, 1), "P-1002", 11, 0),
+    (1003, 1, (1405, 7, 5), "P-1003", 11, 0),
+    (1004, 2, (1404, 2, 10), "P-1004", 11, 1),
+    (5001, 0, (1404, 2, 15), "R-5001", 12, 0),
+]
+
+# (line id, doc id, product key, qty, gross, discount, vat). The purchase map reads the gross with
+# the abs sign rule, so the return line keeps a positive amount too.
+PURCHASE_LINES = [
+    (101, 1001, 1, 10, 8000000, 0, 64000),
+    (102, 1001, 2, 4, 5200000, 200000, 0),
+    (103, 1002, 3, 2, 3600000, 0, 28000),
+    (104, 1003, 1, 6, 9000000, 100000, 71000),
+    (105, 1004, 2, 1, 1300000, 0, 10000),
+    (106, 5001, 1, 3, 2400000, 0, 19000),
+]
+
 # ---- Phase 6 (spec 008, T025): made-up vendor-financial tables of the committed example capture ----
 # Keyed ONLY on the Sim* names of deploy/mabna-sim/example/schema-capture.example.txt (never real names,
 # so on-site generation is untouched). These tables are seeded with the demo cases the financials need
@@ -83,6 +223,8 @@ class C:
         self.null = gs.is_true(d["is_nullable"])
         self.ident = gs.is_true(d.get("is_identity", "0"))
         self.computed = gs.is_true(d.get("is_computed", "0"))
+        # rowversion/timestamp: generated by SQL Server itself, like an identity column.
+        self.rowver = self.t in ("timestamp", "rowversion")
         self.text = self.t in ("char", "varchar", "nchar", "nvarchar")
         self.uni = self.t in ("nchar", "nvarchar")
 
@@ -270,9 +412,18 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
     for t in m.tables:
         visit(t)
 
+    # Phase 8 / T088: made-up Sim* purchasing tables of the committed example capture (the merged
+    # example map names the Release 1 product/purchase objects). A real capture never carries these
+    # names, so on-site generation is untouched.
+    purchase_tables = [t for t in order if t[1].lower() in PURCHASE_EXAMPLE]
+    pur_set = set(purchase_tables)
     # Phase 6 example tables (made-up Sim* names only); seeded by seed_financial_table below.
     fin_tables = [t for t in order if t[1].lower() in FINANCIAL_EXAMPLE]
     fin_set = set(fin_tables)
+    # Phase 8 (spec 010, T017): made-up Sim* sales tables of the committed example capture. A real
+    # capture never carries these names, so on-site generation is untouched.
+    sales_tables = [t for t in order if t[1].lower() in SALES_EXAMPLE]
+    sales_set = set(sales_tables)
     fin_keys = {}  # table -> list of seeded key values (instrument references across tables)
 
     def target(t):
@@ -433,7 +584,7 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
             for fc, tc in zip(f["cols"], f["tocols"]):
                 vals.setdefault(fc, pr[tc])
         for c in cols[t]:
-            if c.name in vals or c.computed:
+            if c.name in vals or c.computed or c.rowver:
                 continue
             d = default_of(c)
             if d is not _FAIL:
@@ -503,7 +654,7 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
                     return None
                 return rng.choices(vs, ws)[0]
         nr = spec.get("null_rate") if spec else None
-        if c.ident:
+        if c.ident or c.rowver:
             return n
         if is_seq:
             return seq_value(c, n)
@@ -574,6 +725,265 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
             return rng.randint(1, 5000) * 10000
         return rng.randint(0, min(mx, 100))
 
+    def seed_sales_table(t, out):
+        """Build the demo rows of one made-up Sim* sales table (spec 010, T017). Partial dicts are
+        completed by complete(); returns False when the shape is not recognised (caller then
+        generates the table generically). Volumes stay tiny: the full-volume scenario and the
+        three-year seed are separate gitignored scenarios (README, T056/T068)."""
+        kind = SALES_EXAMPLE[t[1].lower()]
+        byname = {c.name.lower(): c for c in cols[t]}
+
+        def find(*hints, required=True):
+            for h in hints:
+                for name, c in byname.items():
+                    if h in name:
+                        return c
+            if required:
+                raise KeyError("%s: no column for %s" % (t[1], hints))
+            return None
+
+        def key_col():
+            for c in cols[t]:
+                if c.ident:
+                    return c
+            ks = key_sets(t)
+            if ks:
+                return byname[ks[0][0].lower()]
+            return None
+
+        def dval(c, jd):
+            y, m, d = jd
+            if c.t in ("tinyint", "smallint", "int", "bigint"):
+                return y * 10000 + m * 100 + d
+            if c.text:
+                # like date_value(): text yyyy/mm/dd when the column is wide enough, yyyymmdd when
+                # it is a char(8) Jalali-int date column
+                return "%04d/%02d/%02d" % (y, m, d) if (c.w or 0) >= 10 else "%04d%02d%02d" % (y, m, d)
+            raise KeyError("%s: unsupported date column %s" % (t[1], c.name))
+
+        try:
+            kc = key_col()
+            if kc is None:
+                return False
+
+            def add(parts):
+                for i, part in enumerate(parts, len(out) + 1):
+                    out.append(complete(t, part, i))
+
+            if kind == "pharmacy":
+                key = find("simpharmacyid", "pharmacyid")
+                name = find("pharmacyname", "name")
+                code = find("pharmacycode", "code", required=False)
+                parts = []
+                for pid, label in SALES_PHARMACIES:
+                    part = {key.name: pid, name.name: label}
+                    if code is not None:
+                        part[code.name] = "P%04d" % pid
+                    parts.append(part)
+                add(parts)
+                return True
+            if kind == "representative":
+                key = find("simrepid", "repid")
+                name = find("repname", "name")
+                add([{key.name: rid, name.name: label} for rid, label in SALES_REPRESENTATIVES])
+                return True
+            if kind == "salesdoc":
+                key = find("simdocid", "docid")
+                kindc = find("dockind", "kind")
+                number = find("docno", "number")
+                pharmacy = find("pharmacyid")
+                rep = find("simrepid", "repid", required=False)
+                date = find("docdate", "date")
+                discount = find("docdisc", "disc", required=False)
+                parts = []
+                for did, k, no, pid, rid, jd, disc in SALES_DOCS:
+                    part = {key.name: did, kindc.name: k, number.name: no, date.name: dval(date, jd)}
+                    part[pharmacy.name] = pid          # None = no pharmacy (unknown bucket)
+                    if rep is not None:
+                        part[rep.name] = rid
+                    if discount is not None:
+                        part[discount.name] = disc
+                    parts.append(part)
+                add(parts)
+                return True
+            if kind == "salesline":
+                key = find("simitemid", "itemid")
+                doc = find("docid")
+                product = find("productid", "simproductid")
+                qty = find("qty", required=False)
+                gross = find("lineamount", "amount")
+                discount = find("simdisc", "disc", required=False)
+                vat = find("simvat", "vat", required=False)
+                parts = []
+                for lid, did, prd, q, g, disc_, vat_ in SALES_LINES:
+                    part = {key.name: lid, doc.name: did}
+                    part[product.name] = prd            # None = no product (unknown bucket)
+                    if qty is not None:
+                        part[qty.name] = q
+                    part[gross.name] = g
+                    if discount is not None:
+                        part[discount.name] = disc_
+                    if vat is not None:
+                        part[vat.name] = vat_
+                    parts.append(part)
+                add(parts)
+                return True
+            if kind == "receivable":
+                key = find("simrecdocid", "recdocid")
+                number = find("recdocno", "number", required=False)
+                pharmacy = find("pharmacyid")
+                date = find("recdate", "date")
+                amount = find("recamount", "amount", required=False)
+                cancel = find("iscancelled", "cancel", required=False)
+                parts = []
+                for did, no, pid, jd, amt, cancelled in SALES_RECEIVABLES:
+                    part = {key.name: did, pharmacy.name: pid, date.name: dval(date, jd)}
+                    if number is not None:
+                        part[number.name] = no
+                    if amount is not None:
+                        part[amount.name] = amt
+                    if cancel is not None:
+                        part[cancel.name] = cancelled
+                    parts.append(part)
+                add(parts)
+                return True
+            if kind == "cheque":
+                key = find("simchequeid", "chequeid")
+                pharmacy = find("pharmacyid")
+                issue = find("chequedate", "date")
+                due = find("duedate", required=False)
+                amount = find("chequeamount", "amount", required=False)
+                ctype = find("chequetype", "type", required=False)
+                state = find("chequestate", "state", required=False)
+                cancel = find("iscancelled", "cancel", required=False)
+                parts = []
+                for cid, pid, issued, dued, amt, tp, st, cancelled in SALES_CHEQUES:
+                    part = {key.name: cid, pharmacy.name: pid, issue.name: dval(issue, issued)}
+                    if due is not None:
+                        part[due.name] = dval(due, dued)
+                    if amount is not None:
+                        part[amount.name] = amt
+                    if ctype is not None:
+                        part[ctype.name] = tp
+                    if state is not None:
+                        part[state.name] = st
+                    if cancel is not None:
+                        part[cancel.name] = cancelled
+                    parts.append(part)
+                add(parts)
+                return True
+            return False
+        except KeyError:
+            return False
+
+    def seed_purchase_table(t, out):
+        """Build the demo rows of one made-up Sim* purchasing table (spec 010, T088: the tracked
+        example path serves the merged map, so the Release 1 product/purchase objects are seeded
+        from committed tooling). Partial dicts are completed by complete(); returns False when the
+        shape is not recognised (caller then generates the table generically)."""
+        kind = PURCHASE_EXAMPLE[t[1].lower()]
+        byname = {c.name.lower(): c for c in cols[t]}
+
+        def find(*hints, required=True):
+            for h in hints:
+                for name, c in byname.items():
+                    if h in name:
+                        return c
+            if required:
+                raise KeyError("%s: no column for %s" % (t[1], hints))
+            return None
+
+        def key_col():
+            for c in cols[t]:
+                if c.ident:
+                    return c
+            ks = key_sets(t)
+            if ks:
+                return byname[ks[0][0].lower()]
+            return None
+
+        def dval(c, jd):
+            y, m, d = jd
+            if c.t in ("tinyint", "smallint", "int", "bigint"):
+                return y * 10000 + m * 100 + d
+            if c.text:
+                return "%04d/%02d/%02d" % (y, m, d) if (c.w or 0) >= 10 else "%04d%02d%02d" % (y, m, d)
+            raise KeyError("%s: unsupported date column %s" % (t[1], c.name))
+
+        def add(parts):
+            for i, part in enumerate(parts, len(out) + 1):
+                out.append(complete(t, part, i))
+
+        try:
+            kc = key_col()
+            if kc is None:
+                return False
+            if kind == "group":
+                name = find("groupname", "name")
+                add([{kc.name: k, name.name: label} for k, label in PURCHASE_GROUPS])
+                return True
+            if kind == "product":
+                name = find("productname", "name")
+                category = find("group", "category", required=False)
+                parts = []
+                for k, label, grp in PURCHASE_PRODUCTS:
+                    part = {kc.name: k, name.name: label}
+                    if category is not None:
+                        part[category.name] = grp        # None = no category (NULL join case)
+                    parts.append(part)
+                add(parts)
+                return True
+            if kind in ("invoice", "return"):
+                # vendor keys come from the seeded vendor master (the FK target), like the financial hook
+                fks = [f for f in fks_of[t] if not f["stub"] and f["to"] != t]
+                if not fks:
+                    return False
+                parents = rows.get(fks[0]["to"], [])
+                if not parents:
+                    return False
+                vcol = fks[0]["cols"][0]
+                vkeys = [pr[fks[0]["tocols"][0]] for pr in parents]
+                date = find("docdate", "date")
+                number = find("docnumber", "number", required=False)
+                opcode = find("opcode", "code", required=False)
+                cancel = find("cancel", required=False)
+                want = 11 if kind == "invoice" else 12   # the map's per-table filter value
+                parts = []
+                for did, slot, jd, num, op, cancelled in PURCHASE_DOCS:
+                    if op != want:
+                        continue
+                    part = {kc.name: did, vcol: vkeys[slot % len(vkeys)], date.name: dval(date, jd)}
+                    if number is not None:
+                        part[number.name] = num
+                    if opcode is not None:
+                        part[opcode.name] = op
+                    if cancel is not None:
+                        part[cancel.name] = cancelled
+                    parts.append(part)
+                add(parts)
+                return True
+            # line
+            doc = find("docid")
+            product = find("prdid", "productid")
+            qty = find("qty", "quantity", required=False)
+            gross = find("lineamount", "amount")
+            discount = find("disc", required=False)
+            vat = find("vat", required=False)
+            parts = []
+            for lid, did, prd, q, g, disc_, vat_ in PURCHASE_LINES:
+                part = {kc.name: lid, doc.name: did, product.name: prd, gross.name: g}
+                if qty is not None:
+                    part[qty.name] = q
+                if discount is not None:
+                    part[discount.name] = disc_
+                if vat is not None:
+                    part[vat.name] = vat_
+                parts.append(part)
+            add(parts)
+            return True
+        except KeyError:
+            return False
+
     def seed_financial_table(t, out, fin_keys):
         """Build the demo rows of one made-up Sim* financial table (spec 008, T025). Partial dicts are
         completed by complete(); returns False when the shape is not recognised (caller then generates
@@ -613,7 +1023,9 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
             if c.t in ("tinyint", "smallint", "int", "bigint"):
                 return y * 10000 + m * 100 + d
             if c.text:
-                return "%04d/%02d/%02d" % (y, m, d)
+                # like date_value(): text yyyy/mm/dd when the column is wide enough, yyyymmdd when
+                # it is a char(8) Jalali-int date column
+                return "%04d/%02d/%02d" % (y, m, d) if (c.w or 0) >= 10 else "%04d%02d%02d" % (y, m, d)
             raise KeyError("%s: unsupported date column %s" % (t[1], c.name))
 
         def add(parts):
@@ -766,7 +1178,7 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
                     todo.append(k)
 
     for t in order:
-        if t in lookup_tables or t in scen_tables or t in deferred or t in fin_set:
+        if t in lookup_tables or t in scen_tables or t in deferred or t in fin_set or t in sales_set or t in pur_set:
             continue
         gen_table(t)
 
@@ -791,10 +1203,29 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
     # ---- example financials: made-up Sim* tables of the committed example capture (spec 008, T025).
     # A scenario that already seeded a table keeps its rows; an unrecognised shape falls back to the
     # generic filler, so a real capture is never seeded with the example values.
+    # ---- example sales: made-up Sim* tables of the committed example capture (spec 010, T017).
+    # A scenario that already seeded a table keeps its rows; an unrecognised shape falls back to
+    # the generic filler, so a real capture is never seeded with the example values.
+    for t in sales_tables:
+        if rows[t] or t in lookup_tables or t in scen_tables:
+            continue
+        if not seed_sales_table(t, rows[t]):
+            gen_table(t)
+
     for t in fin_tables:
         if rows[t] or t in lookup_tables or t in scen_tables:
             continue
         if not seed_financial_table(t, rows[t], fin_keys):
+            gen_table(t)
+
+    # ---- example purchasing (spec 010, T088): made-up Sim* tables of the committed example capture.
+    # Same guards as the sales/financial hooks: a scenario that already seeded a table keeps its
+    # rows (the full-volume scenario owns the product master), and an unrecognised shape falls back
+    # to the generic filler, so a real capture is never seeded with the example values.
+    for t in purchase_tables:
+        if rows[t] or t in lookup_tables or t in scen_tables:
+            continue
+        if not seed_purchase_table(t, rows[t]):
             gen_table(t)
 
     for t in m.stubs:  # at least three keys per stub
@@ -813,6 +1244,7 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
             nonlocal total
             if not data:
                 return
+            cl = [c for c in cl if not c.rowver]
             names = ", ".join(gs.q(c.name) for c in cl)
             fq = "%s.%s" % (gs.q(t[0]), gs.q(t[1]))
             if ident:
@@ -822,6 +1254,10 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
                 f.write(",\n".join("    (" + ", ".join(lit(c, r[c.name]) for c in cl) + ")"
                                    for r in data[i:i + 500]))
                 f.write(";\n")
+                # GO between the 500-row chunks (T088: a full-volume seed is hundreds of MB; one
+                # sqlcmd batch that large stalls or dies, which forced manual re-batching).
+                if i + 500 < len(data):
+                    f.write("GO\n")
             if ident:
                 f.write("SET IDENTITY_INSERT %s OFF;\n" % fq)
             f.write("GO\n")

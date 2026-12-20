@@ -13,8 +13,9 @@ public class DataQualitySqlTests
     private static DataQualityRule Rule(string id) => DataQualitySql.Rules.Single(rule => rule.Id == id);
 
     [Fact]
-    public void There_are_the_twenty_two_rule_ids_of_the_data_model()
+    public void There_are_the_twenty_six_rule_ids_of_the_data_model()
     {
+        // The twenty-two Release 1/6 rules keep their exact order; the four Phase 8 rules are last.
         var ids = DataQualitySql.Rules.Select(rule => rule.Id).ToArray();
 
         Assert.Equal(
@@ -24,8 +25,98 @@ public class DataQualitySqlTests
                 "AM1", "AM2", "AM3",
                 // Phase 6 (spec 008): financial rules over the synced payables, cheques and payments.
                 "MV5", "BR4", "DT3", "DT4", "DT5", "AM4", "DU2",
+                // Phase 8 (spec 010): the sales/receivables rules (T049).
+                "SLP1", "SDP1", "RDP1", "RCP1",
             },
             ids);
+    }
+
+    // ---- Phase 8 (spec 010, T049): the four sales/receivables rules ----
+
+    [Fact]
+    public void Sales_line_rule_flags_a_non_cancelled_line_of_a_non_cancelled_document()
+    {
+        var rule = Rule("SLP1");
+
+        Assert.Equal("sales-line-unknown-product", rule.IssueType);
+        Assert.Equal("sales_line", rule.RecordKind);
+        Assert.Equal("product", rule.Field);
+        Assert.Contains("mabna.sales_line l JOIN mabna.sales_document d ON d.document_id = l.document_id", rule.Sql);
+        Assert.Contains("NOT d.cancelled", rule.Sql);
+        Assert.Contains("l.product_source_key IS NULL", rule.Sql);
+        Assert.Contains("l.product_source_key IS NOT NULL AND l.product_id IS NULL", rule.Sql);
+        Assert.Contains("@salesProductMapped", rule.Sql);
+        Assert.Contains("'sales_line:' || l.line_id", rule.Sql);
+        Assert.Contains("sales_document_id, sales_line_id", rule.Sql);
+    }
+
+    [Fact]
+    public void Sales_document_rule_flags_the_document_once_and_covers_its_lines()
+    {
+        var rule = Rule("SDP1");
+
+        Assert.Equal("sales-document-unknown-pharmacy", rule.IssueType);
+        Assert.Equal("sales_document", rule.RecordKind);
+        Assert.Equal("pharmacy", rule.Field);
+        Assert.Contains("FROM mabna.sales_document d", rule.Sql);
+        Assert.Contains("NOT d.cancelled", rule.Sql);
+        Assert.Contains("d.pharmacy_source_key IS NULL", rule.Sql);
+        Assert.Contains("d.pharmacy_source_key IS NOT NULL AND d.pharmacy_id IS NULL", rule.Sql);
+        Assert.Contains("@salesPharmacyMapped", rule.Sql);
+        Assert.Contains("'sales_document:' || d.document_id", rule.Sql);
+        Assert.Contains("d.pharmacy_source_key", rule.Sql);
+    }
+
+    [Theory]
+    [InlineData("RDP1", "receivable-document-unknown-pharmacy", "receivable_document", "mabna.receivable_document d")]
+    [InlineData("RCP1", "receivable-cheque-unknown-pharmacy", "receivable_cheque", "mabna.receivable_cheque c")]
+    public void Receivable_rules_flag_non_cancelled_rows_without_a_known_pharmacy(
+        string id, string issueType, string recordKind, string from)
+    {
+        var rule = Rule(id);
+
+        Assert.Equal(issueType, rule.IssueType);
+        Assert.Equal(recordKind, rule.RecordKind);
+        Assert.Equal("pharmacy", rule.Field);
+        Assert.Contains(from, rule.Sql);
+        Assert.True(
+            rule.Sql.Contains("NOT d.cancelled", StringComparison.Ordinal) ||
+            rule.Sql.Contains("NOT c.cancelled", StringComparison.Ordinal),
+            $"rule {id} does not exclude cancelled rows");
+        Assert.Contains(id == "RDP1" ? "@receivablePharmacyMapped" : "@chequePharmacyMapped", rule.Sql);
+    }
+
+    [Fact]
+    public void Every_release2_rule_excludes_cancelled_rows_and_uses_bound_parameters_only()
+    {
+        foreach (var id in new[] { "SLP1", "SDP1", "RDP1", "RCP1" })
+        {
+            var rule = Rule(id);
+            // The cancelled exclusion is explicit on every rule (NOT d.cancelled / NOT c.cancelled).
+            Assert.True(
+                rule.Sql.Contains("NOT d.cancelled", StringComparison.Ordinal) ||
+                rule.Sql.Contains("NOT c.cancelled", StringComparison.Ordinal),
+                $"rule {id} does not exclude cancelled rows");
+            // Bound parameters only: the run id and the mapped flags; no source text in the SQL.
+            Assert.Contains("@runId", rule.Sql);
+            Assert.Contains("ON CONFLICT DO NOTHING", rule.Sql);
+            Assert.DoesNotContain("DROP", rule.Sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("EXEC", rule.Sql, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void The_release2_rules_store_their_scope_ids_and_the_generic_jalali_key()
+    {
+        // record_kind values sales_document | sales_line | receivable_document | receivable_cheque,
+        // scope columns sales_document_id / sales_line_id / receivable_document_id / receivable_cheque_id
+        // and pharmacy_source_key, reusing the generic jalali_key.
+        Assert.Contains("sales_line_id", Rule("SLP1").Sql);
+        Assert.Contains("sales_document_id", Rule("SDP1").Sql);
+        Assert.Contains("receivable_document_id", Rule("RDP1").Sql);
+        Assert.Contains("receivable_cheque_id", Rule("RCP1").Sql);
+        Assert.All(new[] { "SLP1", "SDP1", "RDP1", "RCP1" }, id => Assert.Contains("jalali_key", Rule(id).Sql));
+        Assert.All(new[] { "SDP1", "RDP1", "RCP1" }, id => Assert.Contains("pharmacy_source_key", Rule(id).Sql));
     }
 
     [Theory]
@@ -120,7 +211,12 @@ public class DataQualitySqlTests
     {
         foreach (var rule in DataQualitySql.Rules.Where(rule => rule.Id is not ("PI1" or "BR3")))
         {
-            Assert.Contains("NOT d.cancelled", rule.Sql, StringComparison.Ordinal);
+            // Phase 8: the receivable-cheque rule tables its own alias (c) — every rule still skips
+            // cancelled rows explicitly.
+            Assert.True(
+                rule.Sql.Contains("NOT d.cancelled", StringComparison.Ordinal) ||
+                rule.Sql.Contains("NOT c.cancelled", StringComparison.Ordinal),
+                $"rule {rule.Id} does not exclude cancelled rows");
         }
     }
 

@@ -809,4 +809,533 @@ public class SourceMapValidationTests
 
         Assert.Contains(problems, p => p.Code == "column-invalid");
     }
+
+    // ---- Phase 8 (spec 010, T011): optional sales entities, salesDiscountBasis, productMaster ----
+    // The committed sales example (deploy/mabna-sim/example/sales-source-map.example.json) carries the
+    // seven Release 2 entities with made-up Sim* names and its own example allowlist; the tests merge
+    // it into the purchase example in memory, because a map without purchaseInvoice/purchaseLine is
+    // not a loadable map (the sales entities are the optional ones).
+
+    private static readonly string SalesExampleMapPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-source-map.example.json");
+
+    private static readonly string SalesExampleAllowlistPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-allowlist.example.txt");
+
+    /// <summary>The purchase and sales example allowlists combined (the simulator merges them too).</summary>
+    private static MabnaObjectPolicy MergedPolicy()
+    {
+        var entries = new List<string>();
+        entries.AddRange(MabnaObjectPolicy.LoadEntries(
+            new MabnaSourceOptions { AllowlistFile = ExampleAllowlistPath }));
+        entries.AddRange(MabnaObjectPolicy.LoadEntries(
+            new MabnaSourceOptions { AllowlistFile = SalesExampleAllowlistPath }));
+        return new MabnaObjectPolicy(entries);
+    }
+
+    /// <summary>The purchase example merged with the committed sales example (entities + top-level items).</summary>
+    private static SourceMap LoadSalesExampleMerged()
+    {
+        var purchase = JsonNode.Parse(File.ReadAllText(ExampleMapPath))!.AsObject();
+        var sales = JsonNode.Parse(File.ReadAllText(SalesExampleMapPath))!.AsObject();
+        var entities = purchase["entities"]!.AsObject();
+        foreach (var (name, entity) in sales["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        if (sales["salesDiscountBasis"] is { } basis)
+        {
+            purchase["salesDiscountBasis"] = basis.DeepClone();
+        }
+
+        if (sales["productMaster"] is { } master)
+        {
+            purchase["productMaster"] = master.DeepClone();
+        }
+
+        var result = SourceMap.Parse(purchase.ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        return result.Map!;
+    }
+
+    [Fact]
+    public void Release2_missing_sales_entities_keep_a_release1_map_valid()
+    {
+        var map = LoadExample();
+
+        Assert.Null(map.Pharmacy);
+        Assert.Null(map.SalesRepresentative);
+        Assert.Null(map.SalesInvoice);
+        Assert.Null(map.SalesReturn);
+        Assert.Null(map.SalesLine);
+        Assert.Null(map.ReceivableDocument);
+        Assert.Null(map.ReceivableCheque);
+        Assert.Null(map.SalesDiscountBasis);
+        Assert.Null(map.ProductMaster);
+        Assert.Empty(SourceMapValidator.Validate(map, ExamplePolicy()));
+    }
+
+    [Fact]
+    public void Release2_merged_sales_example_validates()
+    {
+        var map = LoadSalesExampleMerged();
+
+        Assert.Equal("lineAndDocument", map.SalesDiscountBasis!.Value);
+        Assert.Equal("candidate", map.SalesDiscountBasis.Status);
+        Assert.True(map.ProductMaster!.Shared);
+        Assert.Equal("candidate", map.ProductMaster.Status);
+        Assert.Empty(SourceMapValidator.Validate(map, MergedPolicy()));
+    }
+
+    // ---- validation addition 1: identifiers, hard exclusions, allowlist membership ----
+
+    [Fact]
+    public void Release2_sales_object_missing_from_allowlist_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesInvoice!.Object = "dbo.SimNotOnAnyList";
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "object-not-allowlisted");
+    }
+
+    [Fact]
+    public void Release2_hard_excluded_sales_object_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.ReceivableCheque!.Object = "dbo.scuSalesSecret";
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "object-excluded");
+    }
+
+    [Fact]
+    public void Release2_invalid_sales_column_identifier_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.Pharmacy!.Key!.Column = "Phar macy; DROP";
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "column-invalid");
+    }
+
+    [Fact]
+    public void Release2_sales_object_is_not_required_to_be_on_the_purchase_allowlist()
+    {
+        // The sales objects are on the sales example allowlist only; the purchase-only policy must
+        // refuse them (a purchasing-only install never reads sales objects).
+        var map = LoadSalesExampleMerged();
+
+        var problems = SourceMapValidator.Validate(map, ExamplePolicy());
+
+        Assert.Contains(problems, p => p.Code == "object-not-allowlisted");
+    }
+
+    // ---- validation addition 2: hostFiltered on a sales view ----
+
+    [Fact]
+    public void Release2_sales_view_with_hostFiltered_true_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesInvoice!.Kind = "view";
+        map.SalesInvoice.HostFiltered = true;
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "host-filtered");
+    }
+
+    [Fact]
+    public void Release2_sales_view_with_missing_hostFiltered_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.ReceivableDocument!.Kind = "view";
+        map.ReceivableDocument.HostFiltered = null;
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "host-filtered-missing");
+    }
+
+    [Fact]
+    public void Release2_sales_view_with_explicit_hostFiltered_false_is_allowed()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesReturn!.Kind = "view";
+        map.SalesReturn.HostFiltered = false;
+
+        Assert.DoesNotContain(SourceMapValidator.Validate(map, MergedPolicy()),
+            p => p.Code is "host-filtered" or "host-filtered-missing");
+    }
+
+    // ---- validation addition 3: allowed sets ----
+
+    [Fact]
+    public void Release2_unknown_sales_filter_op_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesInvoice!.Filter[0].Op = "Like";
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "filter-op-invalid");
+    }
+
+    [Fact]
+    public void Release2_non_scalar_sales_filter_value_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesReturn!.Filter[0].Value = null;
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "filter-value-invalid");
+    }
+
+    [Fact]
+    public void Release2_unknown_sales_date_format_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesInvoice!.Date!.Format = "jalaliSolar";
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "date-format-invalid");
+    }
+
+    [Fact]
+    public void Release2_unknown_due_date_format_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.ReceivableCheque!.DueDate = new SourceMapDateField { Column = "SimDueDate", Format = "shamsi", Status = "candidate" };
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "date-format-invalid");
+    }
+
+    [Fact]
+    public void Release2_unknown_sales_amount_sign_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesLine!.GrossAmount!.AmountSign = "flip";
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "amount-sign-invalid");
+    }
+
+    [Fact]
+    public void Release2_unknown_sales_change_strategy_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesInvoice!.Change!.Strategy = "cdc";
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "change-strategy-invalid");
+    }
+
+    // ---- validation addition 4: sales line linkage ----
+
+    [Fact]
+    public void Release2_salesLine_without_documentKey_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesLine!.DocumentKey = null;
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "document-key-missing");
+    }
+
+    [Fact]
+    public void Release2_salesLine_documentKey_arity_must_match_the_headers()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesInvoice!.Key = new SourceMapField
+        {
+            Columns = ["SimDocYear", "SimDocId"],
+            Status = "candidate",
+        };
+        map.SalesInvoice.PageColumn = new SourceMapField { Column = "SimRowGuid", Status = "candidate" };
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "document-key-mismatch");
+    }
+
+    [Fact]
+    public void Release2_salesLine_documentKey_with_matching_composite_arity_passes()
+    {
+        var map = LoadSalesExampleMerged();
+        foreach (var header in new[] { map.SalesInvoice!, map.SalesReturn! })
+        {
+            header.Key = new SourceMapField { Columns = ["SimDocYear", "SimDocId"], Status = "candidate" };
+            header.PageColumn = new SourceMapField { Column = "SimRowGuid", Status = "candidate" };
+        }
+
+        map.SalesLine!.DocumentKey = new SourceMapField
+        {
+            Columns = ["SimDocYear", "SimDocId"],
+            Status = "candidate",
+        };
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.DoesNotContain(problems, p => p.Code == "document-key-mismatch");
+    }
+
+    [Fact]
+    public void Release2_sales_headers_on_the_same_object_without_filters_are_ambiguous()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesReturn!.Object = map.SalesInvoice!.Object;
+        map.SalesInvoice.Filter.Clear();
+        map.SalesReturn.Filter.Clear();
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "line-linkage-ambiguous");
+    }
+
+    // ---- validation addition 5: multiply on salesLine.grossAmount ----
+
+    [Fact]
+    public void Release2_multiply_is_allowed_on_salesLine_grossAmount_only()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesLine!.GrossAmount!.Multiply = ["SimQty", "SimPrice"];
+        map.SalesLine.GrossAmount.Column = null;
+
+        Assert.DoesNotContain(SourceMapValidator.Validate(map, MergedPolicy()), p => p.Code == "multiply-not-allowed");
+
+        map.ReceivableDocument!.Amount = new SourceMapAmountField
+        {
+            Multiply = ["SimNet", "SimRate"],
+            AmountSign = "asIs",
+            Status = "candidate",
+        };
+
+        Assert.Contains(SourceMapValidator.Validate(map, MergedPolicy()), p => p.Code == "multiply-not-allowed");
+    }
+
+    [Fact]
+    public void Release2_multiply_with_one_factor_is_invalid()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesLine!.GrossAmount!.Multiply = ["SimQty"];
+        map.SalesLine.GrossAmount.Column = null;
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "multiply-invalid");
+    }
+
+    // ---- validation addition 6: composite keys and idWatermark headers ----
+
+    [Fact]
+    public void Release2_composite_sales_key_without_pageColumn_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesInvoice!.Key = new SourceMapField
+        {
+            Columns = ["SimDocYear", "SimDocKind", "SimDocId"],
+            Status = "candidate",
+        };
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "page-column-missing");
+    }
+
+    [Fact]
+    public void Release2_idWatermark_header_with_composite_key_needs_change_column()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesInvoice!.Key = new SourceMapField
+        {
+            Columns = ["SimDocYear", "SimDocId"],
+            Status = "candidate",
+        };
+        map.SalesInvoice.PageColumn = new SourceMapField { Column = "SimRowGuid", Status = "candidate" };
+        map.SalesInvoice.DocumentKey = null; // arity of the line link checked separately
+        map.SalesInvoice.Change!.Strategy = "idWatermark";
+        map.SalesInvoice.Change.Column = null;
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "change-column-missing");
+    }
+
+    [Fact]
+    public void Release2_pageColumn_with_a_column_list_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.Pharmacy!.PageColumn = new SourceMapField
+        {
+            Columns = ["SimRowGuid", "SimExtra"],
+            Status = "candidate",
+        };
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "columns-not-allowed");
+    }
+
+    // ---- validation addition 7: productMaster.shared ----
+
+    [Fact]
+    public void Release2_productMaster_shared_missing_with_verified_status_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.ProductMaster!.Status = "confirmed";
+        map.ProductMaster.Shared = null;
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "product-master-shared-missing");
+    }
+
+    [Fact]
+    public void Release2_productMaster_unknown_status_without_shared_is_accepted()
+    {
+        var map = LoadSalesExampleMerged();
+        map.ProductMaster!.Status = "unknown";
+        map.ProductMaster.Shared = null;
+
+        Assert.DoesNotContain(SourceMapValidator.Validate(map, MergedPolicy()),
+            p => p.Code == "product-master-shared-missing");
+    }
+
+    [Fact]
+    public void Release2_productMaster_shared_false_with_verified_status_is_accepted()
+    {
+        var map = LoadSalesExampleMerged();
+        map.ProductMaster!.Status = "corrected";
+        map.ProductMaster.Shared = false;
+
+        Assert.DoesNotContain(SourceMapValidator.Validate(map, MergedPolicy()),
+            p => p.Code == "product-master-shared-missing");
+    }
+
+    [Fact]
+    public void Release2_missing_productMaster_is_accepted()
+    {
+        var map = LoadSalesExampleMerged();
+        map.ProductMaster!.Status = null;
+        map.ProductMaster.Shared = null;
+
+        // The item object exists (the example declares it) but carries no status: accepted, unusable.
+        Assert.DoesNotContain(SourceMapValidator.Validate(map, MergedPolicy()),
+            p => p.Code == "product-master-shared-missing");
+    }
+
+    // ---- validation addition 8: salesDiscountBasis ----
+
+    [Fact]
+    public void Release2_salesDiscountBasis_with_invalid_value_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesDiscountBasis!.Value = "documentOnly";
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "sales-discount-basis-invalid");
+    }
+
+    [Fact]
+    public void Release2_salesDiscountBasis_with_invalid_status_is_rejected()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesDiscountBasis!.Status = "verified";
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+
+        Assert.Contains(problems, p => p.Code == "sales-discount-basis-invalid");
+    }
+
+    [Fact]
+    public void Release2_salesDiscountBasis_with_line_value_is_valid()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesDiscountBasis!.Value = "line";
+
+        Assert.DoesNotContain(SourceMapValidator.Validate(map, MergedPolicy()),
+            p => p.Code == "sales-discount-basis-invalid");
+    }
+
+    [Fact]
+    public void Release2_missing_salesDiscountBasis_is_accepted_for_loading()
+    {
+        var map = LoadExample(); // the purchase example carries no salesDiscountBasis
+
+        Assert.Null(map.SalesDiscountBasis);
+        Assert.Empty(SourceMapValidator.Validate(map, ExamplePolicy()));
+    }
+
+    [Fact]
+    public void Release2_candidate_salesDiscountBasis_is_valid_but_unusable_in_production()
+    {
+        var map = LoadSalesExampleMerged();
+
+        Assert.Empty(SourceMapValidator.Validate(map, MergedPolicy()));
+        Assert.True(SourceMap.IsStatusUsable(map.SalesDiscountBasis!.Status, isProduction: false));
+        Assert.False(SourceMap.IsStatusUsable(map.SalesDiscountBasis.Status, isProduction: true));
+    }
+
+    // ---- unknown/null fields are accepted, never errors ----
+
+    [Fact]
+    public void Release2_unknown_and_null_sales_fields_are_accepted()
+    {
+        var map = LoadSalesExampleMerged();
+
+        // The committed example carries a mapped candidate docDiscount on both headers (T071: the
+        // map's own lineAndDocument basis needs it, so the simulator flows can pass in demo), and
+        // still carries null-column unknown items plus a mapped column with an explicit unknown
+        // status (unusable, still accepted).
+        Assert.Equal("SimDocDisc", map.SalesInvoice!.DocDiscount!.Column);
+        Assert.Equal("candidate", map.SalesInvoice.DocDiscount.Status);
+        Assert.Equal("SimDocDisc", map.SalesReturn!.DocDiscount!.Column);
+        Assert.Equal("candidate", map.SalesReturn.DocDiscount.Status);
+        Assert.True(SourceMap.IsUsable(map.SalesInvoice.DocDiscount, isProduction: false));
+        Assert.False(SourceMap.IsUsable(map.SalesInvoice.DocDiscount, isProduction: true));
+        Assert.Equal("SimDueDate", map.ReceivableCheque!.DueDate!.Column);
+        Assert.Equal("unknown", map.ReceivableCheque.DueDate.Status);
+        Assert.False(SourceMap.IsUsable(map.ReceivableCheque.DueDate, isProduction: false));
+        Assert.Null(map.Pharmacy!.Active!.Column);
+
+        Assert.Empty(SourceMapValidator.Validate(map, MergedPolicy()));
+    }
+
+    [Fact]
+    public void Release2_candidate_entities_map_in_demo_but_not_in_production()
+    {
+        var map = LoadSalesExampleMerged();
+
+        var demo = new SalesMapping(map, isProduction: false);
+        Assert.NotNull(demo.Pharmacy);
+        Assert.NotNull(demo.SalesRepresentative);
+        Assert.NotNull(demo.SalesInvoice);
+        Assert.NotNull(demo.SalesReturn);
+        Assert.NotNull(demo.SalesLine);
+        Assert.NotNull(demo.ReceivableDocument);
+        Assert.NotNull(demo.ReceivableCheque);
+        Assert.True(demo.IsSalesDiscountBasisUsable);
+
+        var production = new SalesMapping(map, isProduction: true);
+        Assert.Null(production.Pharmacy);
+        Assert.Null(production.SalesRepresentative);
+        Assert.Null(production.SalesInvoice);
+        Assert.Null(production.SalesReturn);
+        Assert.Null(production.SalesLine);
+        Assert.Null(production.ReceivableDocument);
+        Assert.Null(production.ReceivableCheque);
+        Assert.False(production.IsSalesDiscountBasisUsable);
+    }
 }

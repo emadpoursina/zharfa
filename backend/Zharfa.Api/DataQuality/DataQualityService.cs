@@ -22,7 +22,7 @@ public sealed record LatestSyncSummary(long Id, string Status, string? FinishedA
 /// <summary>The check whose results are shown (<c>check</c>).</summary>
 public sealed record CheckSummary(long RunId, long SyncJobId, string CheckedAt, string CheckedAtJalali);
 
-/// <summary>One example record of an issue type. Field and product or vendor names are display values.</summary>
+/// <summary>One example record of an issue type. Field and product, vendor or pharmacy names are display values.</summary>
 public sealed record IssueExample(
     string RecordKind,
     string? DocumentNumber,
@@ -30,7 +30,8 @@ public sealed record IssueExample(
     string? Vendor,
     string? Product,
     string Field,
-    string FieldLabel);
+    string FieldLabel,
+    string? Pharmacy = null);
 
 /// <summary>A report that shows an issue type (<c>affectedReports</c>).</summary>
 public sealed record AffectedReport(string Key, string Label);
@@ -84,24 +85,51 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
     private const string CountsSql =
         "SELECT issue_type, count(DISTINCT record_ref) FROM data_quality_issue WHERE run_id = @runId GROUP BY issue_type";
 
+    // Phase 8 (spec 010, T053): the sales/receivables kinds resolve through their scope ids — the
+    // sales line joins its document (number, Jalali date, pharmacy) and its product; the receivable
+    // document/cheque join the pharmacy by their own scope. A missing pharmacy or product name is
+    // shown as «نامشخص» by the reader, never dropped.
     private const string ExamplesSql = """
         WITH flagged AS (
             SELECT DISTINCT ON (i.issue_type, i.record_ref)
-                   i.issue_type, i.record_kind, i.record_ref, i.field, i.document_id, i.product_id
+                   i.issue_type, i.record_kind, i.record_ref, i.field,
+                   i.document_id, i.product_id,
+                   i.sales_document_id, i.sales_line_id,
+                   i.receivable_document_id, i.receivable_cheque_id, i.pharmacy_source_key
             FROM data_quality_issue i
             WHERE i.run_id = @runId
             ORDER BY i.issue_type, i.record_ref, i.field
         ),
         ranked AS (
             SELECT f.issue_type, f.record_kind, f.record_ref, f.field,
-                   d.doc_number, d.jalali_key, vn.name_fa AS vendor_name, pn.name_fa AS product_name,
-                   row_number() OVER (PARTITION BY f.issue_type ORDER BY d.jalali_key DESC NULLS LAST, f.record_ref) AS rn
+                   coalesce(d.doc_number, sd.doc_number, rd.doc_number) AS doc_number,
+                   coalesce(d.jalali_key,
+                            sd.jalali_year * 10000 + sd.jalali_month * 100 + sd.jalali_day,
+                            rd.jalali_year * 10000 + rd.jalali_month * 100 + rd.jalali_day,
+                            CASE WHEN rc.jalali_year IS NULL THEN NULL
+                                 ELSE rc.jalali_year * 10000 + rc.jalali_month * 100 + rc.jalali_day END) AS jalali_key,
+                   vn.name_fa AS vendor_name,
+                   coalesce(pn.name_fa, slp.name_fa) AS product_name,
+                   php.name_fa AS pharmacy_name,
+                   row_number() OVER (PARTITION BY f.issue_type
+                                      ORDER BY coalesce(d.jalali_key,
+                                                        sd.jalali_year * 10000 + sd.jalali_month * 100 + sd.jalali_day,
+                                                        rd.jalali_year * 10000 + rd.jalali_month * 100 + rd.jalali_day,
+                                                        CASE WHEN rc.jalali_year IS NULL THEN NULL
+                                                             ELSE rc.jalali_year * 10000 + rc.jalali_month * 100 + rc.jalali_day END) DESC NULLS LAST,
+                                      f.record_ref) AS rn
             FROM flagged f
             LEFT JOIN mabna.purchase_document d ON d.document_id = f.document_id
             LEFT JOIN mabna.vendor vn ON vn.vendor_id = d.vendor_id
             LEFT JOIN mabna.product pn ON pn.product_id = f.product_id
+            LEFT JOIN mabna.sales_document sd ON sd.document_id = f.sales_document_id
+            LEFT JOIN mabna.sales_line sl ON sl.line_id = f.sales_line_id
+            LEFT JOIN mabna.product slp ON slp.product_id = sl.product_id
+            LEFT JOIN mabna.receivable_document rd ON rd.document_id = f.receivable_document_id
+            LEFT JOIN mabna.receivable_cheque rc ON rc.cheque_id = f.receivable_cheque_id
+            LEFT JOIN mabna.pharmacy php ON php.pharmacy_id = coalesce(sd.pharmacy_id, rd.pharmacy_id, rc.pharmacy_id)
         )
-        SELECT issue_type, record_kind, field, doc_number, jalali_key, vendor_name, product_name
+        SELECT issue_type, record_kind, field, doc_number, jalali_key, vendor_name, product_name, pharmacy_name
         FROM ranked
         WHERE rn <= @perType
         ORDER BY issue_type, rn
@@ -275,7 +303,11 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
             var jalaliKey = reader.IsDBNull(4) ? (int?)null : reader.GetInt32(4);
             var vendorName = reader.IsDBNull(5) ? null : reader.GetString(5);
             var productName = reader.IsDBNull(6) ? null : reader.GetString(6);
+            var pharmacyName = reader.IsDBNull(7) ? null : reader.GetString(7);
 
+            // Phase 8 kinds: sales_document/sales_line/receivable_document/receivable_cheque. Their
+            // example shows the pharmacy where the vendor column is empty; a missing name is «نامشخص».
+            var isSalesKind = kind is "sales_document" or "sales_line" or "receivable_document" or "receivable_cheque";
             var example = new IssueExample(
                 RecordKind: kind,
                 DocumentNumber: kind == "product" ? null : number,
@@ -283,7 +315,8 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
                 Vendor: kind == "product" ? null : vendorName ?? UnknownName,
                 Product: kind == "document" ? null : productName ?? UnknownName,
                 Field: field,
-                FieldLabel: DataQualityCatalog.FieldLabel(field));
+                FieldLabel: DataQualityCatalog.FieldLabel(field),
+                Pharmacy: isSalesKind ? pharmacyName ?? UnknownName : null);
 
             if (!result.TryGetValue(issueType, out var list))
             {

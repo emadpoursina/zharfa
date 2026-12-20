@@ -52,12 +52,20 @@ compose_files() {
     FILES+=(-f deploy/docker-compose.9router.yml)
   fi
   if [ "$mode" = "demo" ] && [ -f deploy/docker-compose.purchasing-dev.yml ]; then
-    if [ ! -f deploy/mabna-sim/generated/purchase-source-map.json ] \
+    # Precheck the MERGED simulator map the dev override mounts (Phase 8: one file — the
+    # purchase example plus the sales example). Build steps: README §3 "Gitignored outputs".
+    if [ ! -f deploy/mabna-sim/generated/source-map.json ] \
       || [ ! -f deploy/mabna-sim/generated/allowlist.txt ]; then
-      echo "demo mode needs the Mabna simulator map and allowlist:" >&2
-      echo "  deploy/mabna-sim/generated/purchase-source-map.json" >&2
+      echo "demo mode needs the Mabna simulator's MERGED map and allowlist (one file each):" >&2
+      echo "  deploy/mabna-sim/generated/source-map.json   (purchase example + sales example, deep-merged)" >&2
       echo "  deploy/mabna-sim/generated/allowlist.txt" >&2
-      echo "See deploy/mabna-sim/README.md" >&2
+      echo "Build them from the committed Sim* examples (deploy/mabna-sim/README.md, §3 \"Gitignored outputs\"):" >&2
+      echo "  mkdir -p deploy/mabna-sim/generated" >&2
+      echo "  jq -s '.[0] * .[1]' deploy/mabna-sim/example/purchase-source-map.example.json deploy/mabna-sim/example/sales-source-map.example.json > deploy/mabna-sim/generated/source-map.json" >&2
+      echo "  cat deploy/mabna-sim/example/purchase-allowlist.example.txt deploy/mabna-sim/example/sales-allowlist.example.txt > deploy/mabna-sim/generated/allowlist.txt" >&2
+      echo "Upgrading a Release 1 checkout? Your old generated/purchase-source-map.json is the purchase half:" >&2
+      echo "merge it with the sales example into generated/source-map.json (or rename it, then add the" >&2
+      echo "sales entities) per the same README section. No committed file reads the old name anymore." >&2
       exit 1
     fi
     FILES+=(-f deploy/docker-compose.purchasing-dev.yml)

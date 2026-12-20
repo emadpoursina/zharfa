@@ -46,14 +46,19 @@ function Get-ComposeFiles {
         $files += @('-f', 'deploy/docker-compose.9router.yml')
     }
     if ($Mode -eq 'demo' -and (Test-Path 'deploy/docker-compose.purchasing-dev.yml')) {
-        $map = 'deploy/mabna-sim/generated/purchase-source-map.json'
+        # Precheck the MERGED simulator map the dev override mounts (Phase 8: one file — the
+        # purchase example plus the sales example). Build steps: mabna-sim README §3.
+        $map = 'deploy/mabna-sim/generated/source-map.json'
         $allow = 'deploy/mabna-sim/generated/allowlist.txt'
         if (-not (Test-Path $map) -or -not (Test-Path $allow)) {
             Write-Error @"
-demo mode needs the Mabna simulator map and allowlist:
-  $map
+demo mode needs the Mabna simulator's MERGED map and allowlist (one file each):
+  $map   (purchase example + sales example, deep-merged)
   $allow
-See deploy/mabna-sim/README.md
+Build them from the committed Sim* examples — see deploy/mabna-sim/README.md, §3
+'Gitignored outputs for the sync and the flows'. Upgrading a Release 1 checkout? The old
+generated/purchase-source-map.json (pre-Phase-8 name) is the purchase half: merge it with
+the sales example into generated/source-map.json (or rename it, then add the sales entities).
 "@
         }
         $files += @('-f', 'deploy/docker-compose.purchasing-dev.yml')

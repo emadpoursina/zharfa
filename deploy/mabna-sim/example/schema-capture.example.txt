@@ -52,6 +52,64 @@ section|SchemaName|ObjectName|type_desc|ordinal|column_name|type_name|base_type|
 4 columns|dbo|SimPayAlloc|USER_TABLE|2|SimChqID|nvarchar|nvarchar|60|0|0|0|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
 4 columns|dbo|SimPayAlloc|USER_TABLE|3|VendorID|int|int|4|10|0|0|0|0|NULL|NULL|NULL|NULL|NULL
 4 columns|dbo|SimPayAlloc|USER_TABLE|4|AllocAmt|decimal|decimal|9|18|4|0|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimDrugGroup|USER_TABLE|1|DrugGroupID|int|int|4|10|0|0|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimDrugGroup|USER_TABLE|2|DrugGroupName|nvarchar|nvarchar|160|0|0|0|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimProduct|USER_TABLE|1|ProductID|int|int|4|10|0|0|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimProduct|USER_TABLE|2|ProductName|nvarchar|nvarchar|200|0|0|0|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimProduct|USER_TABLE|3|SimDrugGroupID|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDoc|USER_TABLE|1|DocID|int|int|4|10|0|0|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDoc|USER_TABLE|2|VendorID|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDoc|USER_TABLE|3|SimDocDate|nvarchar|nvarchar|20|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDoc|USER_TABLE|4|SimDocNumber|nvarchar|nvarchar|60|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDoc|USER_TABLE|5|SimOpCode|smallint|smallint|2|5|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDoc|USER_TABLE|6|IsCanceled|tinyint|tinyint|1|3|0|0|0|0|NULL|NULL|NULL|((0))|NULL
+4 columns|dbo|SimRetDoc|USER_TABLE|1|DocID|int|int|4|10|0|0|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimRetDoc|USER_TABLE|2|VendorID|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimRetDoc|USER_TABLE|3|SimDocDate|nvarchar|nvarchar|20|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimRetDoc|USER_TABLE|4|SimDocNumber|nvarchar|nvarchar|60|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimRetDoc|USER_TABLE|5|SimOpCode|smallint|smallint|2|5|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimRetDoc|USER_TABLE|6|IsCanceled|tinyint|tinyint|1|3|0|0|0|0|NULL|NULL|NULL|((0))|NULL
+4 columns|dbo|SimInvDocItem|USER_TABLE|1|ItemID|int|int|4|10|0|0|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDocItem|USER_TABLE|2|DocID|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDocItem|USER_TABLE|3|PrdID|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDocItem|USER_TABLE|4|SimQuantity|decimal|decimal|9|18|3|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDocItem|USER_TABLE|5|SimLineAmount|decimal|decimal|9|18|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDocItem|USER_TABLE|6|Disc|decimal|decimal|9|18|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimInvDocItem|USER_TABLE|7|Vat|decimal|decimal|9|18|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimPharmacy|USER_TABLE|1|SimPharmacyId|int|int|4|10|0|0|1|0|NULL|1|1|NULL|NULL
+4 columns|dbo|SimPharmacy|USER_TABLE|2|SimPharmacyName|nvarchar|nvarchar|240|0|0|0|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimPharmacy|USER_TABLE|3|SimPharmacyCode|nvarchar|nvarchar|80|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimRepresentative|USER_TABLE|1|SimRepId|int|int|4|10|0|0|1|0|NULL|1|1|NULL|NULL
+4 columns|dbo|SimRepresentative|USER_TABLE|2|SimRepName|nvarchar|nvarchar|160|0|0|0|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesDoc|USER_TABLE|1|SimDocId|int|int|4|10|0|0|1|0|NULL|1|1|NULL|NULL
+4 columns|dbo|SimSalesDoc|USER_TABLE|2|SimDocKind|smallint|smallint|2|5|0|0|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesDoc|USER_TABLE|3|SimDocNo|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesDoc|USER_TABLE|4|SimPharmacyId|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesDoc|USER_TABLE|5|SimRepId|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesDoc|USER_TABLE|6|SimDocDate|char|char|8|0|0|0|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesDoc|USER_TABLE|7|SimDocDisc|decimal|decimal|9|18|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesDoc|USER_TABLE|8|SimRowVer|timestamp|timestamp|8|8|0|0|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesItem|USER_TABLE|1|SimItemId|int|int|4|10|0|0|1|0|NULL|1|1|NULL|NULL
+4 columns|dbo|SimSalesItem|USER_TABLE|2|SimDocId|int|int|4|10|0|0|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesItem|USER_TABLE|3|SimProductId|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesItem|USER_TABLE|4|SimQty|decimal|decimal|9|18|3|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesItem|USER_TABLE|5|SimLineAmount|decimal|decimal|9|18|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesItem|USER_TABLE|6|SimDisc|decimal|decimal|9|18|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimSalesItem|USER_TABLE|7|SimVat|decimal|decimal|9|18|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableDoc|USER_TABLE|1|SimRecDocId|int|int|4|10|0|0|1|0|NULL|1|1|NULL|NULL
+4 columns|dbo|SimReceivableDoc|USER_TABLE|2|SimRecDocNo|nvarchar|nvarchar|120|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableDoc|USER_TABLE|3|SimPharmacyId|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableDoc|USER_TABLE|4|SimRecDate|nvarchar|nvarchar|20|0|0|0|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableDoc|USER_TABLE|5|SimRecAmount|decimal|decimal|9|18|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableDoc|USER_TABLE|6|SimIsCancelled|tinyint|tinyint|1|3|0|0|0|0|NULL|NULL|NULL|((0))|NULL
+4 columns|dbo|SimReceivableCheque|USER_TABLE|1|SimChequeId|int|int|4|10|0|0|1|0|NULL|1|1|NULL|NULL
+4 columns|dbo|SimReceivableCheque|USER_TABLE|2|SimPharmacyId|int|int|4|10|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableCheque|USER_TABLE|3|SimChequeDate|nvarchar|nvarchar|20|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableCheque|USER_TABLE|4|SimDueDate|nvarchar|nvarchar|20|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableCheque|USER_TABLE|5|SimChequeAmount|decimal|decimal|9|18|0|1|0|0|NULL|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableCheque|USER_TABLE|6|SimChequeType|nvarchar|nvarchar|80|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableCheque|USER_TABLE|7|SimChequeState|nvarchar|nvarchar|80|0|0|1|0|0|Persian_100_CI_AS|NULL|NULL|NULL|NULL
+4 columns|dbo|SimReceivableCheque|USER_TABLE|8|SimIsCancelled|tinyint|tinyint|1|3|0|0|0|0|NULL|NULL|NULL|((0))|NULL
 
 section|SchemaName|ObjectName|constraint_name|type_desc|index_type|key_ordinal|column_name|is_descending_key
 -------|----------|----------|---------------|---------|----------|-----------|-----------|-----------------
@@ -63,6 +121,17 @@ section|SchemaName|ObjectName|constraint_name|type_desc|index_type|key_ordinal|c
 5 keys|dbo|SimPayChq|PK_SimPayChq|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|ChqID|0
 5 keys|dbo|SimVendorPay|PK_SimVendorPay|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|PayID|0
 5 keys|dbo|SimPayAlloc|PK_SimPayAlloc|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|AllocID|0
+5 keys|dbo|SimDrugGroup|PK_SimDrugGroup|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|DrugGroupID|0
+5 keys|dbo|SimProduct|PK_SimProduct|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|ProductID|0
+5 keys|dbo|SimInvDoc|PK_SimInvDoc|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|DocID|0
+5 keys|dbo|SimRetDoc|PK_SimRetDoc|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|DocID|0
+5 keys|dbo|SimInvDocItem|PK_SimInvDocItem|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|ItemID|0
+5 keys|dbo|SimPharmacy|PK_SimPharmacy|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|SimPharmacyId|False
+5 keys|dbo|SimRepresentative|PK_SimRepresentative|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|SimRepId|False
+5 keys|dbo|SimSalesDoc|PK_SimSalesDoc|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|SimDocId|False
+5 keys|dbo|SimSalesItem|PK_SimSalesItem|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|SimItemId|False
+5 keys|dbo|SimReceivableDoc|PK_SimReceivableDoc|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|SimRecDocId|False
+5 keys|dbo|SimReceivableCheque|PK_SimReceivableCheque|PRIMARY_KEY_CONSTRAINT|CLUSTERED|1|SimChequeId|False
 
 section|fk_name|from_schema|from_table|from_column|to_schema|to_table|to_column|column_ordinal|is_disabled|is_not_trusted|delete_referential_action_desc|update_referential_action_desc
 -------|-------|-----------|----------|-----------|---------|--------|---------|--------------|-----------|--------------|------------------------------|------------------------------
@@ -72,3 +141,7 @@ section|fk_name|from_schema|from_table|from_column|to_schema|to_table|to_column|
 6 foreign_keys|FK_SimPayChq_Vendor|dbo|SimPayChq|VendorID|dbo|SimVendor|VendorID|1|0|0|NO_ACTION|NO_ACTION
 6 foreign_keys|FK_SimVendorPay_Vendor|dbo|SimVendorPay|VendorID|dbo|SimVendor|VendorID|1|0|0|NO_ACTION|NO_ACTION
 6 foreign_keys|FK_SimPayAlloc_Vendor|dbo|SimPayAlloc|VendorID|dbo|SimVendor|VendorID|1|0|0|NO_ACTION|NO_ACTION
+6 foreign_keys|FK_SimInvDoc_Vendor|dbo|SimInvDoc|VendorID|dbo|SimVendor|VendorID|1|0|0|NO_ACTION|NO_ACTION
+6 foreign_keys|FK_SimRetDoc_Vendor|dbo|SimRetDoc|VendorID|dbo|SimVendor|VendorID|1|0|0|NO_ACTION|NO_ACTION
+6 foreign_keys|FK_SimSalesDoc_Representative|dbo|SimSalesDoc|SimRepId|dbo|SimRepresentative|SimRepId|1|0|0|NO_ACTION|NO_ACTION
+6 foreign_keys|FK_SimSalesItem_Doc|dbo|SimSalesItem|SimDocId|dbo|SimSalesDoc|SimDocId|1|0|0|NO_ACTION|NO_ACTION

@@ -1,0 +1,316 @@
+namespace Zharfa.Api.Tests.Sync;
+
+using System.Text.Json.Nodes;
+using Zharfa.Api.Mabna;
+using Zharfa.Api.Mabna.Sync;
+using Zharfa.Api.Purchasing;
+
+/// <summary>
+/// The committed sales example (US1 AC3, SC-008): deploy/mabna-sim/example/sales-source-map.example.json
+/// and sales-allowlist.example.txt carry made-up Sim* names only, every item is candidate/unknown
+/// (unusable in production), and the committed logical record lists the same statuses. Nothing real
+/// may appear in any of them.
+/// </summary>
+public class SalesExampleMapTests
+{
+    private static readonly string SalesExampleMapPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-source-map.example.json");
+
+    private static readonly string SalesExampleAllowlistPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-allowlist.example.txt");
+
+    private static readonly string SourceVerificationPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-source-verification.md");
+
+    private static readonly string[] SalesEntities =
+        ["pharmacy", "salesRepresentative", "salesInvoice", "salesReturn", "salesLine", "receivableDocument", "receivableCheque"];
+
+    private static JsonObject SalesJson() => JsonNode.Parse(File.ReadAllText(SalesExampleMapPath))!.AsObject();
+
+    private static IEnumerable<(string Name, JsonNode Node)> FieldItems(JsonObject entity)
+    {
+        foreach (var (name, node) in entity)
+        {
+            if (node is JsonObject field && name is not ("object" or "kind" or "hostFiltered" or "status" or "change" or "filter" or "cancelled"))
+            {
+                yield return (name, field);
+            }
+        }
+    }
+
+    [Fact]
+    public void The_example_map_is_version_1_and_carries_all_seven_entities()
+    {
+        var root = SalesJson();
+
+        Assert.Equal(1, (int)root["version"]!);
+        foreach (var name in SalesEntities)
+        {
+            Assert.True(root["entities"]!.AsObject().ContainsKey(name), $"entity {name} is missing");
+        }
+    }
+
+    [Fact]
+    public void Every_object_name_is_a_made_up_Sim_name_on_the_example_allowlist()
+    {
+        var allowlist = File.ReadAllLines(SalesExampleAllowlistPath)
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0 && !l.StartsWith('#'))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var objects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, entity) in SalesJson()["entities"]!.AsObject())
+        {
+            var obj = (string)entity!["object"]!;
+            Assert.StartsWith("dbo.Sim", obj, StringComparison.Ordinal);
+            Assert.True(allowlist.Contains(obj), $"object {obj} is not on the example allowlist");
+            objects.Add(obj);
+        }
+
+        // Every allowlisted object is Sim* and every one of them is used by the map.
+        foreach (var entry in allowlist)
+        {
+            Assert.StartsWith("dbo.Sim", entry, StringComparison.Ordinal);
+            Assert.True(objects.Contains(entry), $"allowlist entry {entry} is not used by the map");
+        }
+    }
+
+    [Fact]
+    public void Every_mapped_column_name_is_a_made_up_Sim_name()
+    {
+        foreach (var (_, entity) in SalesJson()["entities"]!.AsObject())
+        {
+            foreach (var (_, field) in FieldItems(entity!.AsObject()))
+            {
+                var obj = field.AsObject();
+                if (obj["column"] is JsonValue column && column.TryGetValue<string>(out var columnName) && columnName is not null)
+                {
+                    Assert.StartsWith("Sim", columnName, StringComparison.Ordinal);
+                }
+
+                if (obj["columns"] is JsonArray columns)
+                {
+                    foreach (var listed in columns)
+                    {
+                        Assert.StartsWith("Sim", (string)listed!, StringComparison.Ordinal);
+                    }
+                }
+
+                if (obj["multiply"] is JsonArray multiply)
+                {
+                    foreach (var factor in multiply)
+                    {
+                        Assert.StartsWith("Sim", (string)factor!, StringComparison.Ordinal);
+                    }
+                }
+
+                if (obj["format"] is JsonValue format && format.TryGetValue<string>(out var formatName) && formatName is not null)
+                {
+                    Assert.Contains(formatName, new[] { "jalaliText", "jalaliInt", "gregorian" });
+                }
+
+                if (obj["amountSign"] is JsonValue sign && sign.TryGetValue<string>(out var signName) && signName is not null)
+                {
+                    Assert.Contains(signName, new[] { "asIs", "negate", "abs" });
+                }
+            }
+
+            // No filter or cancelled column may name a real object either.
+            foreach (var filter in entity!["filter"]?.AsArray() ?? new JsonArray())
+            {
+                Assert.StartsWith("Sim", (string)filter!["column"]!, StringComparison.Ordinal);
+            }
+
+            if (entity["cancelled"] is JsonObject cancelled && cancelled["column"] is JsonValue c)
+            {
+                Assert.StartsWith("Sim", (string)c!, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public void Every_item_status_is_candidate_or_unknown()
+    {
+        var root = SalesJson();
+
+        foreach (var item in new[] { root["salesDiscountBasis"]!.AsObject(), root["productMaster"]!.AsObject() })
+        {
+            Assert.Contains(item["status"]!.ToString(), new[] { "candidate", "unknown" });
+        }
+
+        foreach (var (_, entity) in root["entities"]!.AsObject())
+        {
+            Assert.Contains(entity!["status"]!.ToString(), new[] { "candidate", "unknown" });
+
+            foreach (var (_, field) in FieldItems(entity.AsObject()))
+            {
+                var status = field.AsObject()["status"]?.ToString();
+                if (status is not null)
+                {
+                    Assert.Contains(status, new[] { "candidate", "unknown" });
+                }
+            }
+
+            foreach (var filter in entity["filter"]?.AsArray() ?? new JsonArray())
+            {
+                Assert.Contains(filter!["status"]!.ToString(), new[] { "candidate", "unknown" });
+            }
+
+            if (entity["cancelled"] is JsonObject cancelled && cancelled["status"] is { })
+            {
+                Assert.Contains(cancelled["status"]!.ToString(), new[] { "candidate", "unknown" });
+            }
+        }
+    }
+
+    [Fact]
+    public void The_sales_example_entities_load_into_the_map_model()
+    {
+        // The sales example is a fragment: merged with the purchase example it loads and validates
+        // (a map without purchaseInvoice/purchaseLine is not loadable on its own).
+        var purchasePath = Path.Combine(AppContext.BaseDirectory, "example", "purchase-source-map.example.json");
+        var purchase = JsonNode.Parse(File.ReadAllText(purchasePath))!.AsObject();
+        var sales = SalesJson();
+        var entities = purchase["entities"]!.AsObject();
+        foreach (var (name, entity) in sales["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        purchase["salesDiscountBasis"] = sales["salesDiscountBasis"]!.DeepClone();
+        purchase["productMaster"] = sales["productMaster"]!.DeepClone();
+
+        var result = SourceMap.Parse(purchase.ToJsonString());
+
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        Assert.Equal("lineAndDocument", result.Map!.SalesDiscountBasis!.Value);
+        Assert.Equal("candidate", result.Map.SalesDiscountBasis.Status);
+        Assert.True(result.Map.ProductMaster!.Shared);
+        Assert.NotNull(result.Map.Pharmacy);
+        Assert.NotNull(result.Map.SalesInvoice);
+        Assert.NotNull(result.Map.SalesReturn);
+        Assert.NotNull(result.Map.SalesLine);
+        Assert.NotNull(result.Map.ReceivableDocument);
+        Assert.NotNull(result.Map.ReceivableCheque);
+    }
+
+    [Fact]
+    public void Every_status_cell_of_the_logical_items_table_is_candidate_or_unknown()
+    {
+        // Parse ONLY the Status column of the logical-items table in the committed record; the
+        // prose legend and notes mention confirmed/corrected on purpose (statuses exist as a
+        // vocabulary), so grepping the whole file would be wrong.
+        var lines = File.ReadAllLines(SourceVerificationPath);
+        var inTable = false;
+        var statuses = new List<string>();
+        foreach (var line in lines)
+        {
+            if (line.StartsWith("| # | Logical item |"))
+            {
+                inTable = true;
+                continue;
+            }
+
+            if (!inTable || !line.StartsWith("|"))
+            {
+                if (inTable && statuses.Count > 0 && !line.StartsWith("|"))
+                {
+                    break; // the table ended
+                }
+
+                continue;
+            }
+
+            if (line.StartsWith("|---"))
+            {
+                continue;
+            }
+
+            var cells = line.Split('|');
+            if (cells.Length < 4)
+            {
+                continue;
+            }
+
+            statuses.Add(cells[3].Trim());
+        }
+
+        Assert.True(statuses.Count >= 60, $"expected the full logical-items table, found {statuses.Count} rows");
+        foreach (var status in statuses)
+        {
+            Assert.Contains(status, new[] { "candidate", "unknown" });
+        }
+    }
+
+    [Fact]
+    public void In_demo_mode_the_example_map_leaves_every_line_amount_figure_available()
+    {
+        // T071 regression (FR-019, US4/US5 AC1, SC-003, SC-004, data-model §4): the committed example
+        // map declares the candidate lineAndDocument basis and maps docDiscount on both headers, so
+        // in demo mode every line-amount figure (and the lists/trend/comparison built on net) must be
+        // available — the simulator reconcile and quickstart Flows 6/8 depend on it. The merged map is
+        // exactly what the simulator runs; nothing here builds a fragment by hand.
+        var purchasePath = Path.Combine(AppContext.BaseDirectory, "example", "purchase-source-map.example.json");
+        var purchase = JsonNode.Parse(File.ReadAllText(purchasePath))!.AsObject();
+        var sales = SalesJson();
+        var entities = purchase["entities"]!.AsObject();
+        foreach (var (name, entity) in sales["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        purchase["salesDiscountBasis"] = sales["salesDiscountBasis"]!.DeepClone();
+        purchase["productMaster"] = sales["productMaster"]!.DeepClone();
+
+        var result = SourceMap.Parse(purchase.ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+
+        var mapping = new SalesMapping(result.Map!, isProduction: false);
+        var basis = mapping.EffectiveSalesBasis(null);
+        Assert.Equal("lineAndDocument", basis); // the map's own candidate basis, no configured override
+
+        var reasons = SalesMetricAvailability.Evaluate(
+            result.Map, isProduction: false, hasSucceededSync: true, basis);
+
+        Assert.Null(reasons[SalesMetricAvailability.FigureNet]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureGross]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureReturns]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureDiscounts]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureVat]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureComparison]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureTrend]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureActivePharmacies]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureTopPharmacies]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureTopProducts]);
+    }
+
+    [Fact]
+    public void In_production_the_same_example_map_leaves_the_line_amount_figures_unverified()
+    {
+        // The mirror of the demo regression: candidate statuses are unusable in production, so the
+        // same committed map must keep every dependent figure unavailable there (never a pass).
+        var purchasePath = Path.Combine(AppContext.BaseDirectory, "example", "purchase-source-map.example.json");
+        var purchase = JsonNode.Parse(File.ReadAllText(purchasePath))!.AsObject();
+        var sales = SalesJson();
+        var entities = purchase["entities"]!.AsObject();
+        foreach (var (name, entity) in sales["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        purchase["salesDiscountBasis"] = sales["salesDiscountBasis"]!.DeepClone();
+        purchase["productMaster"] = sales["productMaster"]!.DeepClone();
+
+        var result = SourceMap.Parse(purchase.ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+
+        var reasons = SalesMetricAvailability.Evaluate(
+            result.Map, isProduction: true, hasSucceededSync: true,
+            SalesDiscountBasis.LineAndDocument);
+
+        Assert.Equal(SalesMetricAvailability.SourceItemUnverified, reasons[SalesMetricAvailability.FigureNet]);
+        Assert.Equal(SalesMetricAvailability.SourceItemUnverified, reasons[SalesMetricAvailability.FigureGross]);
+        Assert.Equal(SalesMetricAvailability.SourceItemUnverified, reasons[SalesMetricAvailability.FigureReturns]);
+        Assert.Equal(SalesMetricAvailability.SourceItemUnverified, reasons[SalesMetricAvailability.FigureDiscounts]);
+    }
+}

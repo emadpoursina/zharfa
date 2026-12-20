@@ -338,4 +338,180 @@ public class CompositeKeySourceMapTests
         Assert.False(SourceMap.IsUsable(map.PurchaseInvoice!.Key, isProduction: true));
         Assert.NotEmpty(SourceMapRequirements.Problems(map, isProduction: true));
     }
+
+    // ---- Phase 8 (spec 010, T013): composite sales keys, documentKey linkage, idWatermark headers ----
+
+    private static readonly string SalesExampleMapPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-source-map.example.json");
+
+    private static readonly string SalesExampleAllowlistPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-allowlist.example.txt");
+
+    private static MabnaObjectPolicy MergedPolicy()
+    {
+        var entries = new List<string>();
+        entries.AddRange(MabnaObjectPolicy.LoadEntries(new MabnaSourceOptions { AllowlistFile = ExampleAllowlistPath }));
+        entries.AddRange(MabnaObjectPolicy.LoadEntries(new MabnaSourceOptions { AllowlistFile = SalesExampleAllowlistPath }));
+        return new MabnaObjectPolicy(entries);
+    }
+
+    /// <summary>The purchase example merged with the committed sales example (a full Phase 8 map).</summary>
+    private static JsonObject MergedSalesJson()
+    {
+        var purchase = ExampleJson();
+        var sales = JsonNode.Parse(File.ReadAllText(SalesExampleMapPath))!.AsObject();
+        var entities = purchase["entities"]!.AsObject();
+        foreach (var (name, entity) in sales["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        purchase["salesDiscountBasis"] = sales["salesDiscountBasis"]!.DeepClone();
+        purchase["productMaster"] = sales["productMaster"]!.DeepClone();
+        return purchase;
+    }
+
+    /// <summary>The merged map with composite sales header and line keys (SimRowGuid paging, multiply gross).</summary>
+    private static JsonObject CompositeSalesJson()
+    {
+        var root = MergedSalesJson();
+        foreach (var header in new[] { "salesInvoice", "salesReturn" })
+        {
+            var entity = Entity(root, header);
+            entity["key"] = Columns("SimDocYear", "SimDocCenter", "SimDocId");
+            entity["pageColumn"] = Column("SimRowGuid");
+            entity["change"] = new JsonObject { ["strategy"] = "full" };
+        }
+
+        var line = Entity(root, "salesLine");
+        line["key"] = Columns("SimDocYear", "SimDocCenter", "SimDocId", "SimItemId");
+        line["documentKey"] = Columns("SimDocYear", "SimDocCenter", "SimDocId");
+        line["pageColumn"] = Column("SimRowGuid");
+        line["grossAmount"] = new JsonObject
+        {
+            ["multiply"] = new JsonArray("SimQty", "SimPrice"),
+            ["amountSign"] = "abs",
+            ["status"] = "candidate",
+        };
+        return root;
+    }
+
+    private static SourceMap LoadMerged(JsonObject root)
+    {
+        var result = SourceMap.Parse(root.ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        return result.Map!;
+    }
+
+    private static IReadOnlyList<SourceMapProblem> ValidateMerged(JsonObject root) =>
+        SourceMapValidator.Validate(LoadMerged(root), MergedPolicy());
+
+    [Fact]
+    public void The_committed_sales_example_map_merges_without_problems()
+    {
+        Assert.Empty(ValidateMerged(MergedSalesJson()));
+    }
+
+    [Fact]
+    public void Composite_sales_header_and_line_keys_with_matching_arity_validate()
+    {
+        Assert.Empty(ValidateMerged(CompositeSalesJson()));
+    }
+
+    [Fact]
+    public void Composite_sales_keys_are_parsed_and_mapped_with_page_column_paging()
+    {
+        var map = LoadMerged(CompositeSalesJson());
+        var mapping = new SalesMapping(map, isProduction: false);
+
+        Assert.Equal(new[] { "SimDocYear", "SimDocCenter", "SimDocId" }, map.SalesInvoice!.Key!.ColumnList);
+        Assert.Equal(new[] { "SimQty", "SimPrice" }, map.SalesLine!.GrossAmount!.ColumnList);
+        Assert.Equal("SimRowGuid", mapping.SalesInvoice!.Key);
+        Assert.Equal(new[] { "SimDocYear", "SimDocCenter", "SimDocId" }, mapping.SalesInvoice.KeyColumns);
+        Assert.Equal(new[] { "SimDocYear", "SimDocCenter", "SimDocId" }, mapping.SalesLine!.DocumentKey);
+        Assert.Equal(new[] { "SimQty", "SimPrice" }, mapping.SalesLine.Gross);
+    }
+
+    [Fact]
+    public void Composite_sales_line_document_key_text_matches_the_header_key_text()
+    {
+        var mapping = new SalesMapping(LoadMerged(CompositeSalesJson()), isProduction: false);
+        var row = SourceRow.Create(
+            new List<string> { "SimDocYear", "SimDocCenter", "SimDocId", "SimItemId", "SimRowGuid", "SimQty", "SimPrice" },
+            [(short)1404, (short)31, 1250, 88, Guid.NewGuid(), 3m, 1500]);
+
+        Assert.Equal("1404|31|1250", PurchaseRowMapper.KeyOf(row, mapping.SalesLine!.DocumentKey));
+        Assert.Equal("1404|31|1250|88", PurchaseRowMapper.KeyOf(row, mapping.SalesLine.KeyColumns));
+    }
+
+    [Fact]
+    public void Sales_document_key_with_a_different_number_of_columns_than_the_headers_is_refused()
+    {
+        var root = CompositeSalesJson();
+        Entity(root, "salesLine")["documentKey"] = Columns("SimDocYear", "SimDocId");
+
+        Assert.Contains(ValidateMerged(root), p => p.Code == "document-key-mismatch");
+    }
+
+    [Fact]
+    public void Sales_document_key_of_one_header_only_is_still_checked_against_that_header()
+    {
+        var root = MergedSalesJson();
+        root["entities"]!.AsObject().Remove("salesReturn"); // single-header map: only salesInvoice is compared
+        Entity(root, "salesInvoice")["key"] = Columns("SimDocYear", "SimDocId");
+        Entity(root, "salesInvoice")["pageColumn"] = Column("SimRowGuid");
+
+        Assert.Contains(ValidateMerged(root), p => p.Code == "document-key-mismatch");
+    }
+
+    [Fact]
+    public void Composite_sales_key_without_page_column_is_refused()
+    {
+        var root = CompositeSalesJson();
+        Entity(root, "salesInvoice").Remove("pageColumn");
+
+        Assert.Contains(ValidateMerged(root), p => p.Code == "page-column-missing");
+    }
+
+    [Fact]
+    public void IdWatermark_sales_header_with_a_composite_key_needs_a_change_column()
+    {
+        var root = CompositeSalesJson();
+        Entity(root, "salesInvoice")["change"] = new JsonObject { ["strategy"] = "idWatermark" };
+
+        Assert.Contains(ValidateMerged(root), p => p.Code == "change-column-missing");
+
+        Entity(root, "salesInvoice")["change"] = new JsonObject { ["strategy"] = "idWatermark", ["column"] = "SimDocId" };
+        Assert.DoesNotContain(ValidateMerged(root), p => p.Code == "change-column-missing");
+    }
+
+    [Fact]
+    public void Sales_page_column_must_be_a_single_column()
+    {
+        var root = CompositeSalesJson();
+        Entity(root, "salesLine")["pageColumn"] = Columns("SimRowGuid", "SimExtra");
+
+        Assert.Contains(ValidateMerged(root), p => p.Code == "columns-not-allowed");
+    }
+
+    [Fact]
+    public void Sales_multiply_is_valid_on_the_line_gross_amount_only()
+    {
+        var root = MergedSalesJson();
+        Entity(root, "salesLine")["grossAmount"] = new JsonObject
+        {
+            ["multiply"] = new JsonArray("SimQty", "SimPrice"),
+            ["amountSign"] = "abs",
+            ["status"] = "candidate",
+        };
+        Assert.DoesNotContain(ValidateMerged(root), p => p.Code == "multiply-not-allowed");
+
+        Entity(root, "receivableDocument")["amount"] = new JsonObject
+        {
+            ["multiply"] = new JsonArray("SimNet", "SimRate"),
+            ["amountSign"] = "asIs",
+            ["status"] = "candidate",
+        };
+        Assert.Contains(ValidateMerged(root), p => p.Code == "multiply-not-allowed");
+    }
 }

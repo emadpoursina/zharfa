@@ -119,3 +119,76 @@ public class DiscountAllocationTests
         return state >> 8;
     }
 }
+
+// ---- Phase 8 (spec 010, T035): sales line cases mirroring the exact-share rule ----
+// The sales line amount under basis lineAndDocument subtracts the same shares as purchasing; these
+// cases run the shared allocator over sales-shaped line sets (docs/metrics/sales.md).
+
+public class DiscountAllocationSalesTests
+{
+    private static IReadOnlyList<decimal> SharesOf(decimal docDiscount, params (string Key, decimal Amount)[] lines) =>
+        DiscountAllocator.ShareOf(lines, docDiscount);
+
+    [Fact]
+    public void Many_sales_lines_split_the_document_discount_and_sum_exactly()
+    {
+        var shares = SharesOf(1000m,
+            ("SL-1", 12000m), ("SL-2", 8000m), ("SL-3", 5000m), ("SL-4", 1000m));
+
+        Assert.Equal(4, shares.Count);
+        Assert.Equal(1000m, shares.Sum());
+        // 12000/26000 of 1000 = 461.5385 (raw 461.53846 -> rounds away from zero to 461.5385).
+        Assert.Equal(461.5385m, shares[0]);
+    }
+
+    [Fact]
+    public void Equal_largest_sales_lines_tie_by_the_lowest_line_key()
+    {
+        var shares = SharesOf(1m, ("SL-2", 500m), ("SL-1", 500m));
+
+        // Both lines are equal largest; the raw shares round to 0.0005 each and the remainder of
+        // 0.0000 is added to the LOWEST key in ordinal order (SL-1, listed second).
+        Assert.Equal(1m, shares.Sum());
+        var byKey = new Dictionary<string, decimal>
+        {
+            ["SL-1"] = shares[1],
+            ["SL-2"] = shares[0],
+        };
+        Assert.Equal(0.5000m, byKey["SL-1"]);
+        Assert.Equal(0.5000m, byKey["SL-2"]);
+    }
+
+    [Fact]
+    public void Zero_amount_sales_lines_take_no_share()
+    {
+        var shares = SharesOf(300m, ("SL-1", 0m), ("SL-2", 0m), ("SL-3", 300m));
+
+        // Only the non-zero line can carry the discount: the remainder rule gives SL-3 the whole
+        // amount (the largest line), the zero lines keep zero shares.
+        Assert.Equal(0m, shares[0]);
+        Assert.Equal(0m, shares[1]);
+        Assert.Equal(300m, shares[2]);
+        Assert.Equal(300m, shares.Sum());
+    }
+
+    [Fact]
+    public void A_zero_document_discount_gives_every_sales_line_a_zero_share()
+    {
+        var shares = SharesOf(0m, ("SL-1", 100m), ("SL-2", 200m));
+
+        Assert.All(shares, share => Assert.Equal(0m, share));
+    }
+
+    [Fact]
+    public void Sales_shares_match_the_sql_rule_on_a_repeating_amount()
+    {
+        // Three equal lines, discount 100: each raw share is 33.3333, the remainder 0.0001 goes to
+        // the largest line with the lowest key (all equal -> SL-1).
+        var shares = SharesOf(100m, ("SL-1", 1000m), ("SL-2", 1000m), ("SL-3", 1000m));
+
+        Assert.Equal(33.3334m, shares[0]);
+        Assert.Equal(33.3333m, shares[1]);
+        Assert.Equal(33.3333m, shares[2]);
+        Assert.Equal(100m, shares.Sum());
+    }
+}

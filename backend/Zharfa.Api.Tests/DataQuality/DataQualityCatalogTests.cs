@@ -24,8 +24,10 @@ public class DataQualityCatalogTests
     private static bool HasPersian(string text) => text.Any(ch => ch is >= '\u0600' and <= '\u06FF');
 
     [Fact]
-    public void Exactly_seven_issue_types_in_the_data_model_order_with_their_labels()
+    public void Exactly_eleven_issue_types_in_the_data_model_order_with_their_labels()
     {
+        // The seven Release 1 types keep their order, labels, report lists and counts; the four
+        // Phase 8 types are appended after them (spec 010, T048).
         var expected = new (string Id, string Label)[]
         {
             ("missing-values", "مقادیر ناقص"),
@@ -35,11 +37,77 @@ public class DataQualityCatalogTests
             ("invalid-dates", "تاریخ‌های نامعتبر"),
             ("unexpected-quantities", "مقادیر غیرمنتظره"),
             ("inconsistent-amounts", "مبالغ ناسازگار"),
+            ("sales-line-unknown-product", "ردیف فروش بدون کالا"),
+            ("sales-document-unknown-pharmacy", "سند فروش بدون داروخانه"),
+            ("receivable-document-unknown-pharmacy", "سند دریافتنی بدون داروخانه"),
+            ("receivable-cheque-unknown-pharmacy", "چک دریافتنی بدون داروخانه"),
         };
 
         var actual = DataQualityCatalog.IssueTypes.Select(type => (type.Id, type.Label)).ToArray();
 
         Assert.Equal(expected, actual);
+    }
+
+    // ---- Phase 8 (spec 010, T048): the four stable Release 2 issue types ----
+
+    [Fact]
+    public void The_four_release2_types_exist_and_are_recognized()
+    {
+        Assert.NotNull(DataQualityCatalog.Find("sales-line-unknown-product"));
+        Assert.NotNull(DataQualityCatalog.Find("sales-document-unknown-pharmacy"));
+        Assert.NotNull(DataQualityCatalog.Find("receivable-document-unknown-pharmacy"));
+        Assert.NotNull(DataQualityCatalog.Find("receivable-cheque-unknown-pharmacy"));
+
+        Assert.True(DataQualityCatalog.IsIssueType("sales-line-unknown-product"));
+        Assert.True(DataQualityCatalog.IsIssueType("sales-document-unknown-pharmacy"));
+        Assert.True(DataQualityCatalog.IsIssueType("receivable-document-unknown-pharmacy"));
+        Assert.True(DataQualityCatalog.IsIssueType("receivable-cheque-unknown-pharmacy"));
+        Assert.False(DataQualityCatalog.IsIssueType("sales-unknown-invented-type"));
+    }
+
+    [Fact]
+    public void The_sales_types_affect_the_overview_sales_report_only()
+    {
+        var line = DataQualityCatalog.Find("sales-line-unknown-product")!;
+        var document = DataQualityCatalog.Find("sales-document-unknown-pharmacy")!;
+
+        Assert.Equal(["overview-sales"], line.AffectedReports);
+        Assert.Equal(["overview-sales"], document.AffectedReports);
+        Assert.Empty(line.NotChecked);
+        Assert.Empty(document.NotChecked);
+    }
+
+    [Fact]
+    public void The_receivable_types_affect_the_receivables_placeholder_only()
+    {
+        var document = DataQualityCatalog.Find("receivable-document-unknown-pharmacy")!;
+        var cheque = DataQualityCatalog.Find("receivable-cheque-unknown-pharmacy")!;
+
+        // The placeholder key is defined now (T050) and listed in ReportKeys.All; the Phase 11
+        // receivables reports reuse it when they exist.
+        Assert.Equal(["receivables"], document.AffectedReports);
+        Assert.Equal(["receivables"], cheque.AffectedReports);
+        Assert.Contains("receivables", ReportKeys.All);
+        Assert.Contains("overview-sales", ReportKeys.All);
+    }
+
+    [Fact]
+    public void The_release2_types_have_persian_descriptions_and_the_pharmacy_field_label()
+    {
+        Assert.All(
+            DataQualityCatalog.IssueTypes.Where(type => type.Id.StartsWith("sales-", StringComparison.Ordinal) ||
+                                                        type.Id.StartsWith("receivable-", StringComparison.Ordinal)),
+            type => Assert.False(string.IsNullOrWhiteSpace(type.Description)));
+
+        Assert.Equal("داروخانه", DataQualityCatalog.FieldLabel("pharmacy"));
+        Assert.Equal("کالا", DataQualityCatalog.FieldLabel("product"));
+    }
+
+    [Fact]
+    public void The_overview_sales_and_receivables_keys_have_persian_names()
+    {
+        Assert.Equal("نمای کلی فروش", ReportKeys.Name("overview-sales"));
+        Assert.Equal("دریافتنی‌ها", ReportKeys.Name("receivables"));
     }
 
     [Fact]

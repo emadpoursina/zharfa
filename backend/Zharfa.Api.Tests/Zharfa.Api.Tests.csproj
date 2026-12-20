@@ -31,6 +31,48 @@
     <None Include="../../deploy/mabna-sim/example/purchase-allowlist.example.txt" Link="example/purchase-allowlist.example.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="../../deploy/mabna-sim/example/sales-source-map.example.json" Link="example/sales-source-map.example.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../deploy/mabna-sim/example/sales-allowlist.example.txt" Link="example/sales-allowlist.example.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../specs/010-real-sales-data/source-verification.md" Link="example/sales-source-verification.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../db/migrations/0007_purchasing_reports.sql" Link="migrations/0007_purchasing_reports.sql">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../db/migrations/0013_sales_kpis.sql" Link="migrations/0013_sales_kpis.sql">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../Zharfa.Api/Mabna/Sync/SyncRunner.cs" Link="sources/SyncRunner.cs">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../Zharfa.Api/Purchasing/SalesReconciliation.cs" Link="sources/SalesReconciliation.cs">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../Zharfa.Api/Purchasing/PurchasingOverviewService.cs" Link="sources/PurchasingOverviewService.cs">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../deploy/docker-compose.purchasing-dev.yml" Link="deploy/docker-compose.purchasing-dev.yml">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../deploy/zharfa.sh" Link="deploy/zharfa.sh">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../deploy/README.md" Link="deploy/deploy-README.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../deploy/mabna-sim/dq_bad_records.py" Link="deploy/dq_bad_records.py">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../Zharfa.Api/README.md" Link="deploy/backend-README.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../frontend/src/pages/OverviewPurchasing.tsx" Link="sources/OverviewPurchasing.tsx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

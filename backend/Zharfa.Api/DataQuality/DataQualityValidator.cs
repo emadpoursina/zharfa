@@ -58,6 +58,7 @@ public sealed class DataQualityValidator(
 
         var mapping = new PurchaseMapping(check.Map, runtime.IsProduction);
         var financial = new VendorFinancialMapping(check.Map, runtime.IsProduction);
+        var sales = new SalesMapping(check.Map, runtime.IsProduction);
         var values = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             ["todayKey"] = TodayKey(syncFinishedUtc),
@@ -71,6 +72,11 @@ public sealed class DataQualityValidator(
             // not a data-quality finding — the rule stays silent when the map cannot store the value at all.
             ["financialVendorMapped"] = financial.PayableDocument?.VendorKey is not null,
             ["chequeVendorMapped"] = financial.PayableCheque?.VendorKey is not null,
+            // Phase 8 sales flags (spec 010, T052): the same rule for the sales/receivables key columns.
+            ["salesPharmacyMapped"] = sales.SalesInvoice?.PharmacyKey is not null && sales.SalesReturn?.PharmacyKey is not null,
+            ["salesProductMapped"] = sales.SalesLine?.ProductKey is not null,
+            ["receivablePharmacyMapped"] = sales.ReceivableDocument?.PharmacyKey is not null,
+            ["chequePharmacyMapped"] = sales.ReceivableCheque?.PharmacyKey is not null,
         };
 
         await using var connection = await db.OpenConnectionAsync(cancellationToken);

@@ -259,6 +259,63 @@ export interface PurchasingUnavailable {
   reason: string;
 }
 
+// ---- Phase 8 (spec 010): the additive sales object of GET /api/overview/purchasing ----
+
+export interface SalesTotals {
+  net: string | null;
+  gross: string | null;
+  returns: string | null;
+  discounts: string | null;
+  vat: string | null;
+  vatInvoice: string | null;
+  vatReturn: string | null;
+  /**
+   * There is deliberately no pre-discount field: none is displayed, and a pre-discount
+   * amount, were one ever needed, is computed server-side, invoice-only (invoice gross
+   * before discounts plus invoice line and document discounts; return discounts never
+   * enter it) — never derived client-side as gross + discounts (contracts/api.md §1).
+   */
+}
+
+export interface SalesComparison {
+  previousMonth: string;
+  previousNet: string | null;
+  delta: string | null;
+  /** null when the previous month's net is "0.0000" (no percentage). */
+  percent: string | null;
+}
+
+export interface SalesTrendPoint {
+  month: string;
+  net: string | null;
+  available: boolean;
+}
+
+export interface SalesRankedItem {
+  /** "~unknown" for the «نامشخص» bucket. */
+  key: string;
+  name: string;
+  net: string;
+  unknown: boolean;
+}
+
+export interface SalesUnavailable {
+  figure: string;
+  reason: string;
+}
+
+export interface SalesOverview {
+  /** The sales discount basis in use, from the map's salesDiscountBasis value. */
+  discountBasis: string | null;
+  totals: SalesTotals;
+  comparison: SalesComparison | null;
+  trend: SalesTrendPoint[];
+  activePharmacies: number | null;
+  topPharmacies: SalesRankedItem[] | null;
+  topProducts: SalesRankedItem[] | null;
+  unavailable: SalesUnavailable[];
+}
+
 export interface PurchasingOverview {
   month: string;
   monthLabel: string;
@@ -275,6 +332,8 @@ export interface PurchasingOverview {
   topProducts: PurchasingRankedItem[] | null;
   unavailable: PurchasingUnavailable[];
   dataQuality?: DataQualityNotice | null;
+  /** Phase 8 (spec 010): net sales beside the purchasing figures; null-figures carry reasons. */
+  sales?: SalesOverview | null;
 }
 
 export type SyncTrigger = 'manual' | 'scheduled' | 'startup-recovery';
@@ -288,6 +347,8 @@ export interface SyncJobTable {
   updated: number;
   deleted: number;
   rejected: number;
+  /** Warning count of the table (sync_log), 0 when none. Phase 8 addition. */
+  warnings?: number;
 }
 
 export interface SyncJob {
@@ -314,6 +375,8 @@ export interface SyncJobsResponse {
     configured: boolean;
     mapValid: boolean;
     mapProblems: string[];
+    /** Non-refusing notes (Phase 8): entities skipped in production because they are unverified. */
+    mapWarnings?: string[];
   };
   schedule: {
     /** False when Sync__NightlyEnabled=false (laptop install): only "Sync now" refreshes the data. */
@@ -770,13 +833,15 @@ export function getAuditLog(params: AuditQueryParams = {}): Promise<AuditPage> {
 }
 
 export interface DataQualityExample {
-  recordKind: 'document' | 'line' | 'product';
+  recordKind: 'document' | 'line' | 'product' | 'sales_document' | 'sales_line' | 'receivable_document' | 'receivable_cheque';
   documentNumber: string | null;
   dateJalali: string | null;
   vendor: string | null;
   product: string | null;
   field: string;
   fieldLabel: string;
+  /** Phase 8: the pharmacy display name of a sales/receivables example («نامشخص» when unknown). */
+  pharmacy?: string | null;
 }
 
 export interface DataQualityAffectedReport {

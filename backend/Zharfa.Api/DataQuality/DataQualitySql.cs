@@ -32,7 +32,17 @@ public static class DataQualitySql
     private const string LineRef = "'line:' || l.line_id";
     private const string ProductRef = "'product:' || p.product_id";
 
+    private const string SalesDocumentRef = "'sales_document:' || d.document_id";
+    private const string SalesLineRef = "'sales_line:' || l.line_id";
+    private const string ReceivableDocumentRef = "'receivable_document:' || d.document_id";
+    private const string ReceivableChequeRef = "'receivable_cheque:' || c.cheque_id";
+
+    /// <summary>Jalali day key of a sales/receivable document (the tables store the date parts).</summary>
+    private const string SalesJalaliKey = "(d.jalali_year * 10000 + d.jalali_month * 100 + d.jalali_day)";
+
     private const string LineFrom = "mabna.purchase_line l JOIN mabna.purchase_document d ON d.document_id = l.document_id";
+
+    private const string SalesLineFrom = "mabna.sales_line l JOIN mabna.sales_document d ON d.document_id = l.document_id";
 
     /// <summary>The twenty-two rules MV1–MV4, DU1–DU2, BR1–BR4, PI1, DT1–DT5, QT1 and AM1–AM4 in the data-model order.
     /// The Phase 6 additions (MV5, DU2, BR4, DT3–DT5, AM4) cover the synced payables, cheques and payments.</summary>
@@ -145,11 +155,77 @@ public static class DataQualitySql
             ") x) d " +
             "WHERE d.vendor_payment_id <> d.keeper " +
             "ON CONFLICT DO NOTHING"),
+
+        // Phase 8 (spec 010, T052, data-model.md §6): the four sales/receivables rules. Cancelled rows are
+        // excluded explicitly on every rule (the sales-line rule joins its non-cancelled document); the
+        // record_kind values are sales_document | sales_line | receivable_document | receivable_cheque and
+        // the scope columns are the new sales/receivable ids plus pharmacy_source_key and jalali_key. The
+        // no-key branch of each rule is silent while the map does not map the key column (the mapped flags).
+        SalesLine("SLP1", DataQualityCatalog.SalesLineUnknownProduct, "product", "unknown-product",
+            "NOT d.cancelled AND (" +
+            "(@salesProductMapped AND l.product_source_key IS NULL) OR " +
+            "(l.product_source_key IS NOT NULL AND l.product_id IS NULL))"),
+        SalesDocument("SDP1", DataQualityCatalog.SalesDocumentUnknownPharmacy, "pharmacy", "unknown-pharmacy",
+            "NOT d.cancelled AND (" +
+            "(@salesPharmacyMapped AND d.pharmacy_source_key IS NULL) OR " +
+            "(d.pharmacy_source_key IS NOT NULL AND d.pharmacy_id IS NULL))"),
+        ReceivableDocument("RDP1", DataQualityCatalog.ReceivableDocumentUnknownPharmacy, "pharmacy", "unknown-pharmacy",
+            "NOT d.cancelled AND (" +
+            "(@receivablePharmacyMapped AND d.pharmacy_source_key IS NULL) OR " +
+            "(d.pharmacy_source_key IS NOT NULL AND d.pharmacy_id IS NULL))"),
+        ReceivableCheque("RCP1", DataQualityCatalog.ReceivableChequeUnknownPharmacy, "pharmacy", "unknown-pharmacy",
+            "NOT c.cancelled AND (" +
+            "(@chequePharmacyMapped AND c.pharmacy_source_key IS NULL) OR " +
+            "(c.pharmacy_source_key IS NOT NULL AND c.pharmacy_id IS NULL))"),
     ];
 
     private static DataQualityRule Document(string id, string issueType, string field, string reason, string from, string where) =>
         new(id, issueType, "document", field, reason,
             Insert(issueType, "document", DocumentRef, field, reason, "d.document_id", "NULL::bigint", "NULL::bigint", from, where));
+
+    /// <summary>
+    /// A Phase 8 sales rule over <c>mabna.sales_line</c> joined to its non-cancelled document: record_kind
+    /// sales_line, scope sales_line_id + sales_document_id + jalali_key (the pharmacy name is resolved in the
+    /// examples query through the document). Arguments are fixed text chosen above (never user input).
+    /// </summary>
+    private static DataQualityRule SalesLine(string id, string issueType, string field, string reason, string where) =>
+        new(id, issueType, "sales_line", field, reason,
+            "INSERT INTO data_quality_issue " +
+            "(run_id, issue_type, record_kind, record_ref, field, reason, sales_document_id, sales_line_id, pharmacy_source_key, jalali_key) " +
+            "SELECT @runId, '" + issueType + "', 'sales_line', " + SalesLineRef + ", '" + field + "', '" + reason + "', " +
+            "d.document_id, l.line_id, NULL::text, " + SalesJalaliKey + " " +
+            "FROM " + SalesLineFrom + "\nWHERE " + where + "\nON CONFLICT DO NOTHING");
+
+    /// <summary>A Phase 8 sales document rule: record_kind sales_document, scope sales_document_id + pharmacy_source_key + jalali_key.</summary>
+    private static DataQualityRule SalesDocument(string id, string issueType, string field, string reason, string where) =>
+        new(id, issueType, "sales_document", field, reason,
+            "INSERT INTO data_quality_issue " +
+            "(run_id, issue_type, record_kind, record_ref, field, reason, sales_document_id, sales_line_id, pharmacy_source_key, jalali_key) " +
+            "SELECT @runId, '" + issueType + "', 'sales_document', " + SalesDocumentRef + ", '" + field + "', '" + reason + "', " +
+            "d.document_id, NULL::bigint, d.pharmacy_source_key, " + SalesJalaliKey + " " +
+            "FROM mabna.sales_document d\nWHERE " + where + "\nON CONFLICT DO NOTHING");
+
+    /// <summary>A Phase 8 receivable document rule: record_kind receivable_document, scope receivable_document_id + pharmacy_source_key + jalali_key.</summary>
+    private static DataQualityRule ReceivableDocument(string id, string issueType, string field, string reason, string where) =>
+        new(id, issueType, "receivable_document", field, reason,
+            "INSERT INTO data_quality_issue " +
+            "(run_id, issue_type, record_kind, record_ref, field, reason, receivable_document_id, pharmacy_source_key, jalali_key) " +
+            "SELECT @runId, '" + issueType + "', 'receivable_document', " + ReceivableDocumentRef + ", '" + field + "', '" + reason + "', " +
+            "d.document_id, d.pharmacy_source_key, " + SalesJalaliKey + " " +
+            "FROM mabna.receivable_document d\nWHERE " + where + "\nON CONFLICT DO NOTHING");
+
+    /// <summary>
+    /// A Phase 8 receivable cheque rule: record_kind receivable_cheque, scope receivable_cheque_id +
+    /// pharmacy_source_key + jalali_key (the cheque's own nullable issue-date parts).
+    /// </summary>
+    private static DataQualityRule ReceivableCheque(string id, string issueType, string field, string reason, string where) =>
+        new(id, issueType, "receivable_cheque", field, reason,
+            "INSERT INTO data_quality_issue " +
+            "(run_id, issue_type, record_kind, record_ref, field, reason, receivable_cheque_id, pharmacy_source_key, jalali_key) " +
+            "SELECT @runId, '" + issueType + "', 'receivable_cheque', " + ReceivableChequeRef + ", '" + field + "', '" + reason + "', " +
+            "c.cheque_id, c.pharmacy_source_key, " +
+            "CASE WHEN c.jalali_year IS NULL THEN NULL ELSE c.jalali_year * 10000 + c.jalali_month * 100 + c.jalali_day END " +
+            "FROM mabna.receivable_cheque c\nWHERE " + where + "\nON CONFLICT DO NOTHING");
 
     private static DataQualityRule Line(string id, string issueType, string field, string reason, string where) =>
         new(id, issueType, "line", field, reason,

@@ -5,7 +5,8 @@ import { JalaliMonthPicker } from '../components/JalaliMonthPicker';
 import { KpiCard, type KpiComparisonView } from '../components/KpiCard';
 import { TopList } from '../components/TopList';
 import { TrendChart } from '../components/TrendChart';
-import { getPurchasingOverview, type PurchasingOverview } from '../services/api';
+import { SALES_TREND_TITLE, salesTrendSummary } from '../components/trendChartText';
+import { getPurchasingOverview, type PurchasingOverview, type SalesOverview } from '../services/api';
 import { faNum, faRialFromDecimal } from '../utils/format';
 import { jalaliMonthKeyLabel } from '../utils/jalali';
 
@@ -25,6 +26,7 @@ const REASON_TEXT: Record<string, string> = {
   'source-item-unverified': 'منبع داده این مورد هنوز تأیید نشده است',
   'source-item-unmapped': 'منبع داده این مورد نگاشت نشده است',
   'no-previous-data': 'ماه قبل پیش از نخستین ماه همگام‌سازی‌شده است',
+  'sales-section-fault': 'خطایی در محاسبه ارقام فروش رخ داد',
 };
 
 const FIGURE_TEXT: Record<string, string> = {
@@ -37,6 +39,20 @@ const FIGURE_TEXT: Record<string, string> = {
   activeVendors: 'تعداد تأمین‌کنندگان فعال',
   topVendors: 'پنج تأمین‌کننده برتر',
   topProducts: 'پنج کالای برتر',
+};
+
+/** Persian labels of the sales figures (Phase 8, spec 010; contracts/api.md §1). */
+const SALES_FIGURE_TEXT: Record<string, string> = {
+  net: 'فروش خالص',
+  gross: 'فروش ناخالص',
+  returns: 'برگشت از فروش',
+  discounts: 'تخفیف‌های فروش',
+  vat: 'ارزش افزوده فروش',
+  comparison: 'مقایسه با ماه قبل',
+  trend: 'روند ۱۲ ماهه فروش',
+  activePharmacies: 'تعداد داروخانه‌های فعال',
+  topPharmacies: 'پنج داروخانه برتر',
+  topProducts: 'پنج کالای پرفروش',
 };
 
 const BASIS_TEXT: Record<string, string> = {
@@ -59,6 +75,20 @@ function monthKeyOf(jalaliDate: string): string {
 function comparisonView(overview: PurchasingOverview): KpiComparisonView | null {
   const comparison = overview.comparison;
   if (comparison === null) {
+    return null;
+  }
+  return {
+    delta: comparison.delta,
+    percent: comparison.percent,
+    previousMonthLabel: jalaliMonthKeyLabel(comparison.previousMonth),
+  };
+}
+
+/** The sales comparison of the additive sales section (Phase 8). */
+function salesComparisonView(sales: SalesOverview): KpiComparisonView | null {
+  const comparison = sales.comparison;
+  // A comparison without its delta (null in the API type) is no comparison to show.
+  if (comparison === null || comparison.delta === null) {
     return null;
   }
   return {
@@ -202,8 +232,95 @@ export function OverviewPurchasing({ serverJalaliToday, onOpenVendor, showLink }
             />
             <TopList title="پنج کالای برتر بر اساس خرید خالص" items={overview.topProducts} />
           </div>
+
+          {overview.sales && <SalesSection sales={overview.sales} month={overview.month} />}
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The sales section beside the purchasing figures (Phase 8, spec 010, FR-021..FR-023): net sales
+ * with the previous-month comparison, gross/returns/discounts/VAT as separate figures (no
+ * pre-discount amount is derived or shown here; every KPI is computed server-side), the
+ * 12-month sales trend, active pharmacies, top 5 pharmacies and top 5 products by net sales —
+ * each figure «داده در دسترس نیست» with its reason when its source items are unavailable.
+ */
+function SalesSection({ sales, month }: { sales: SalesOverview; month: string }) {
+
+  return (
+    <section className="space-y-4 border-t border-gray-200 pt-6" aria-label="فروش">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <h3 className="text-lg font-bold text-gray-900">نمای کلی فروش</h3>
+        <p className="text-sm text-gray-600">
+          {sales.discountBasis === null
+            ? 'پایه تخفیف فروش تأیید نشده است'
+            : BASIS_TEXT[sales.discountBasis] ?? sales.discountBasis}
+        </p>
+      </div>
+
+      {sales.unavailable.length > 0 && (
+        <div className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-1">
+          <p className="font-semibold">برخی ارقام فروش در دسترس نیست:</p>
+          <ul className="list-disc pr-5">
+            {sales.unavailable.map((item) => (
+              <li key={`${item.figure}-${item.reason}`}>
+                {SALES_FIGURE_TEXT[item.figure] ?? item.figure}: {REASON_TEXT[item.reason] ?? item.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+        <KpiCard
+          label="فروش خالص"
+          value={sales.totals.net}
+          comparison={salesComparisonView(sales)}
+          note="فاکتورهای فروش منهای برگشت‌ها، بدون ارزش افزوده"
+        />
+        <KpiCard label="فروش ناخالص" value={sales.totals.gross} note="جمع ردیف‌های فاکتور فروش" />
+        <KpiCard label="برگشت از فروش" value={sales.totals.returns} note="جمع ردیف‌های برگشت از فروش" />
+        <KpiCard
+          label="تخفیف‌های فروش"
+          value={sales.totals.discounts}
+          note="جمع تخفیف ردیفی و سندی فاکتورها و برگشت‌ها"
+        />
+        <KpiCard
+          label="ارزش افزوده فروش"
+          value={sales.totals.vat}
+          note={
+            sales.totals.vatInvoice === null || sales.totals.vatReturn === null
+              ? undefined
+              : `فاکتورها ${faRialFromDecimal(sales.totals.vatInvoice)} · برگشت ${faRialFromDecimal(sales.totals.vatReturn)}`
+          }
+        />
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        <div className="xl:col-span-2">
+          {/* The sales trend carries the sales title/summary, never the purchasing default (FR-021). */}
+          <TrendChart
+            points={sales.trend}
+            selectedMonth={month}
+            title={SALES_TREND_TITLE}
+            ariaLabel={salesTrendSummary(sales.trend.length)}
+          />
+        </div>
+        <section className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs flex flex-col gap-2">
+          <h4 className="text-sm font-medium text-gray-600">تعداد داروخانه‌های فعال</h4>
+          <p className="text-2xl font-bold text-gray-900 tabular-nums">
+            {sales.activePharmacies === null ? UNAVAILABLE_TEXT : faNum(sales.activePharmacies)}
+          </p>
+          <p className="text-xs text-gray-500">داروخانه‌هایی که در این ماه حداقل یک سند فروش یا برگشت داشته‌اند.</p>
+        </section>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <TopList title="پنج داروخانه برتر بر اساس فروش خالص" items={sales.topPharmacies} />
+        <TopList title="پنج کالای پرفروش بر اساس فروش خالص" items={sales.topProducts} />
+      </div>
+    </section>
   );
 }

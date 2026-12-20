@@ -19,9 +19,17 @@ public sealed record SyncPreflightResult(
     string? RefusalReason,
     string? RefusalMessage,
     SourceMap? Map,
-    bool SourceUnreachable = false)
+    bool SourceUnreachable = false,
+    IReadOnlyList<string>? MapWarnings = null)
 {
     public bool Refused => RefusalReason is not null;
+
+    /// <summary>
+    /// Non-refusing notes for the Data sync page (Phase 8, spec 010): a Release 2 entity that is
+    /// mapped but not verified for production is never read; one warning names each skipped entity
+    /// so the missing table counts are explained. Empty in demo mode.
+    /// </summary>
+    public IReadOnlyList<string> Warnings => MapWarnings ?? Array.Empty<string>();
 }
 
 public interface ISyncPreflight
@@ -62,11 +70,22 @@ public sealed class SyncPreflight(
 
         problems.AddRange(SourceMapValidator.Validate(load.Map, policy).Select(p => p.Message));
         problems.AddRange(SourceMapRequirements.Problems(load.Map, dataMode.IsProduction));
+
+        // Phase 8 (spec 010, FR-014): a production configuration pointing at the committed made-up
+        // Sim* example objects is refused like any other invalid map. Demo/simulator keeps them.
+        if (dataMode.IsProduction)
+        {
+            problems.AddRange(SourceMapProductionGate.Problems(load.Map).Select(p => p.Message));
+        }
         if (problems.Count > 0)
         {
             return Refuse(true, problems, "source-map-invalid",
                 "نقشه منبع معتبر نیست؛ همگام‌سازی آغاز نشد. Source map is invalid; sync not started.");
         }
+
+        // Mapped-but-unverified Release 2 entities are skipped (never read), not refused: one
+        // warning per entity surfaces on the Data sync page.
+        var warnings = SourceMapProductionGate.Warnings(load.Map, dataMode.IsProduction);
 
         if (probeLogin)
         {
@@ -85,7 +104,7 @@ public sealed class SyncPreflight(
             {
                 // Off the company network: the run starts and records its failure with the "company
                 // network not reachable" text at once (no backup, no read); the synced copy is kept.
-                return new SyncPreflightResult(true, true, problems, null, null, load.Map, SourceUnreachable: true);
+                return new SyncPreflightResult(true, true, problems, null, null, load.Map, SourceUnreachable: true, MapWarnings: warnings);
             }
             catch (MabnaSourceUnavailableException)
             {
@@ -93,7 +112,7 @@ public sealed class SyncPreflight(
             }
         }
 
-        return new SyncPreflightResult(true, true, problems, null, null, load.Map);
+        return new SyncPreflightResult(true, true, problems, null, null, load.Map, MapWarnings: warnings);
     }
 
     private static SyncPreflightResult Refuse(bool configured, IReadOnlyList<string> problems, string reason, string message) =>

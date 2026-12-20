@@ -6,9 +6,18 @@
 #   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up --build -d
 #
 # It runs the API in Development with demo data (synthetic only), mounts the simulator's
-# purchasing source map and allowlist read-only, and gives the dev-only sync knobs
+# source map and allowlist read-only, and gives the dev-only sync knobs
 # (quickstart §0 and Flows 3-4). Never use it against real Mabna or a production install.
 # deploy/.env must still set ZHARFA_DATA_MODE=demo, which the base file requires.
+#
+# Phase 8 (spec 010): the simulator map is the MERGED Sim* example (the purchase example plus the
+# sales example, both under deploy/mabna-sim/example/) — the developer builds
+# deploy/mabna-sim/generated/source-map.json and the merged example allowlist from them
+# (deploy/mabna-sim/README.md, "Phase 8 sales scenario"). The committed Sim* example allowlist is
+# for the simulator/demo ONLY: a production install never reads it, and the production gate refuses
+# a production configuration that points at Sim* example objects. The real map/allowlist are
+# mounted only from the gitignored deploy/mabna-config/ (or scratch/) by the base file — never from
+# deploy/mabna-sim/generated/, which is reserved for simulator artifacts.
 
 services:
   api:
@@ -18,7 +27,8 @@ services:
       Zharfa__DataMode: demo
       # Container paths of the simulator's files mounted below. They sit in their own folder, not under the
       # base file's read-only /etc/zharfa/mabna mount (deploy/mabna-config), so the two mounts never collide.
-      MabnaSync__SourceMapFile: /etc/zharfa/mabna-sim/purchase-source-map.json
+      # Phase 8: source-map.json is the merged Sim* example map (purchase + sales entities).
+      MabnaSync__SourceMapFile: /etc/zharfa/mabna-sim/source-map.json
       MabnaSource__AllowlistFile: /etc/zharfa/mabna-sim/allowlist.txt
       # Smaller pages so a simulator sync spans several pages (quickstart Flow 3). Blank in deploy/.env = 50 here.
       Sync__PageSize: ${Sync__PageSize:-50}
@@ -27,8 +37,10 @@ services:
       Sync__FaultInjection__FailAfterTables: ${Sync__FaultInjection__FailAfterTables:-}
     volumes:
       - type: bind
-        source: ./mabna-sim/generated/purchase-source-map.json
-        target: /etc/zharfa/mabna-sim/purchase-source-map.json
+        # The merged Sim* example map (Phase 8): copy example/purchase-source-map.example.json and
+        # example/sales-source-map.example.json into one file per deploy/mabna-sim/README.md.
+        source: ./mabna-sim/generated/source-map.json
+        target: /etc/zharfa/mabna-sim/source-map.json
         read_only: true
       - type: bind
         source: ./mabna-sim/generated/allowlist.txt

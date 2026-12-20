@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Zharfa.Api.Analytics;
@@ -50,7 +51,8 @@ public sealed record PurchasingOverviewResult(
     IReadOnlyList<OverviewRankedItem>? TopVendors,
     IReadOnlyList<OverviewRankedItem>? TopProducts,
     IReadOnlyList<OverviewUnavailable> Unavailable,
-    DataQualityNotice? DataQuality = null);
+    DataQualityNotice? DataQuality = null,
+    SalesOverviewResult? Sales = null);
 
 /// <summary>
 /// Builds the Overview (FR-025..FR-029) from the server-side purchasing functions in
@@ -67,7 +69,9 @@ public sealed class PurchasingOverviewService(
     MabnaObjectPolicy policy,
     DataModeOptions dataMode,
     TimeProvider clock,
-    DataQualityNoticeService notices)
+    DataQualityNoticeService notices,
+    SalesOverviewService sales,
+    ILogger<PurchasingOverviewService> logger)
 {
     public const int TrendMonths = 12;
     public const int TopLimit = 5;
@@ -220,6 +224,15 @@ public sealed class PurchasingOverviewService(
             dqNotice = await notices.ForScopeAsync("overview", scope, SearchTarget.Vendor, null, cancellationToken, comparisonScope: previousScope);
         }
 
+        // Phase 8 (spec 010, FR-021): the additive sales section beside the unchanged purchasing
+        // figures. Its availability is evaluated inside the sales service from the same sync
+        // state; a sales unavailability never affects the purchasing figures above. A thrown
+        // sales-side fault is contained here too (FR-023/FR-025): the whole section degrades to
+        // «داده در دسترس نیست» with its own fault reason and the purchasing response stands.
+        var salesSection = await GetSalesSectionAsync(
+            () => sales.GetAsync(month, lastSynced is not null, cancellationToken),
+            month, logger, cancellationToken);
+
         return new PurchasingOverviewResult(
             Month: month.Key,
             MonthLabel: month.Label,
@@ -237,7 +250,68 @@ public sealed class PurchasingOverviewService(
             TopVendors: topVendors,
             TopProducts: topProducts,
             Unavailable: unavailable,
-            DataQuality: dqNotice);
+            DataQuality: dqNotice,
+            Sales: salesSection);
+    }
+
+    /// <summary>
+    /// Fault isolation of the sales section (FR-023/FR-025): awaits the sales section inside a
+    /// guard so a thrown sales-side fault (for example a database error in a sales query) never
+    /// fails the Release 1 purchasing response — the controller adds no catch. The fault is
+    /// logged and the WHOLE sales section degrades to «داده در دسترس نیست» with the
+    /// <see cref="SalesMetricAvailability.SectionFault"/> reason; the purchasing figures are
+    /// already computed above and return unchanged. A cancellation of the request itself still
+    /// propagates. Internal for the assembly tests.
+    /// </summary>
+    internal static async Task<SalesOverviewResult> GetSalesSectionAsync(
+        Func<Task<SalesOverviewResult>> section,
+        JalaliMonth month,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await section();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "The sales section of the purchasing overview failed for month {Month}; the sales section degrades to unavailable and the purchasing figures are unchanged.",
+                month.Key);
+            return FaultedSalesSection(month);
+        }
+    }
+
+    /// <summary>
+    /// The degraded sales section for a caught fault: every figure null with the section-fault
+    /// reason and the whole trend window unavailable — the same shape the sales service returns
+    /// when nothing is available, with the fault reason instead. Internal for the assembly tests.
+    /// </summary>
+    internal static SalesOverviewResult FaultedSalesSection(JalaliMonth month)
+    {
+        var fault = SalesMetricAvailability.SectionFault;
+        var unavailable = SalesMetricAvailability.AllFigures
+            .Select(figure => new SalesOverviewUnavailable(figure, fault))
+            .ToList();
+
+        var trend = JalaliMonth.Window(month, SalesOverviewService.TrendMonths)
+            .Select(point => new SalesOverviewTrendPoint(point.Key, null, false))
+            .ToList();
+
+        return new SalesOverviewResult(
+            DiscountBasis: null,
+            Totals: new SalesOverviewTotals(null, null, null, null, null, null, null),
+            Comparison: null,
+            Trend: trend,
+            ActivePharmacies: null,
+            TopPharmacies: null,
+            TopProducts: null,
+            Unavailable: unavailable);
     }
 
     /// <summary>

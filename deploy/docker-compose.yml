@@ -98,6 +98,14 @@ services:
           create_host_path: true
       # Gitignored host folder with the purchasing source map and the allowlist; read-only in the container.
       # Its contents never enter git (deploy/mabna-config/* is ignored except .gitkeep).
+      # Phase 8 rule (spec 010, FR-014): the live allowlist keeps the Release 1 verified objects and
+      # gains a Release 2 object only after the on-site source map marks it confirmed/corrected;
+      # no HOST_ID()-filtered report view is ever allowlisted, and a production configuration
+      # pointing at the committed Sim* example objects/allowlist only draws a startup warning
+      # (Program.cs WarnIfSourceMapInvalidAsync: the API starts and the Data sync page lists the
+      # problems) while every sync run is refused with "source map invalid" until a real map is
+      # configured — candidate items stay unusable in production either way (the real map lives
+      # here under a distinct name, never under deploy/mabna-sim/generated/).
       - type: bind
         source: ${ZHARFA_MABNA_CONFIG_DIR:-./mabna-config}
         target: /etc/zharfa/mabna

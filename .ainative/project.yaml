@@ -11,6 +11,9 @@
 # Spec 007 adds unit suites for VisualIntent, LastNMonths, SavedReportName, ExcelExportService,
 # permission matrix export rows, and audit action catalog.
 # Spec 008 adds unit suites under VendorFinancials/* and updated Ai/* for vendor financial tools and availability.
+# Spec 010 (Release 2 Phase 8) adds its unit suites in the SAME existing backend/Zharfa.Api.Tests project
+# (Sync/Sales*, Purchasing/Sales*, DataQuality and guard extensions) — no new test project or packages;
+# do not add one. The simulator end-to-end flows stay with the tester's quickstart.
 # The Docker stack, Mabna simulator, and HTTP/UI proof are exercised by the tester's
 # quickstart flows (specs/008-vendor-financials/quickstart.md), not here. Do not add
 # GPU or Ollama to validation_commands.

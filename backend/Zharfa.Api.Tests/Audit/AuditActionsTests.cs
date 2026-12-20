@@ -27,6 +27,8 @@ public class AuditActionsTests
         "top-products", "returns", "transactions", "vendors-compare", "drill-down", "drill-down-lines",
         "generated", "vendor-financials", "vendor-financials-detail", "vendor-financials-history",
         "vendor-financials-outstanding",
+        // Phase 8 (spec 010, T050): the Overview sales section and the receivables placeholder.
+        "overview-sales", "receivables",
     ];
 
     [Fact]

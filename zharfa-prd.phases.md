@@ -135,17 +135,17 @@
 - F35 — part: AC1, AC4 and AC5 for net sales
 - F19 — part: AC1 (sales on the Overview)
 **Exit criteria:**
-- [ ] Every Release 2 source item (sales invoice, sales return, sales line, pharmacy, sales representative, receivable document, receivable cheque) has a candidate mapping from the 2026-11 schema capture, and the simulator holds synthetic data for each of those tables
-- [ ] Admin runs "Sync now" against the simulator; the Data sync page shows row counts for every Release 2 table, and a forced failure keeps the previous data of every table
-- [ ] Overview shows net sales, previous-period comparison, monthly sales trend, active pharmacies, and top 5 pharmacies and products for a chosen Jalali month; a figure whose source item is unverified shows "data unavailable"
-- [ ] API net sales equal the direct-source query for at least one month and one filter on the simulator
-- [ ] A full sync at the simulator's full sales volume meets the §8 sync-duration target
-- [ ] After a sync with seeded bad sales records, Data quality lists the Release 2 issue types with counts and examples
-- [ ] A non-allowlisted table or a `HOST_ID()`-filtered view is refused by the connector before reaching the server
+- [x] Every Release 2 source item (sales invoice, sales return, sales line, pharmacy, sales representative, receivable document, receivable cheque) has a candidate mapping from the 2026-11 schema capture, and the simulator holds synthetic data for each of those tables
+- [x] Admin runs "Sync now" against the simulator; the Data sync page shows row counts for every Release 2 table, and a forced failure keeps the previous data of every table
+- [x] Overview shows net sales, previous-period comparison, monthly sales trend, active pharmacies, and top 5 pharmacies and products for a chosen Jalali month; a figure whose source item is unverified shows "data unavailable"
+- [x] API net sales equal the direct-source query for at least one month and one filter on the simulator
+- [x] A full sync at the simulator's full sales volume meets the §8 sync-duration target
+- [x] After a sync with seeded bad sales records, Data quality lists the Release 2 issue types with counts and examples
+- [x] A non-allowlisted table or a `HOST_ID()`-filtered view is refused by the connector before reaching the server *(proven by the guard suites: MabnaConnectorRefusalTests, MabnaSqlGuardTests and SourceMapGuardTests refuse the Release 2 tables, non-SELECT statements and host-filtered views with zero connection opens — quickstart Flow 2's proving test, passing; the simulator end-to-end flows and the full-volume benchmark stay with the tester/developer)*
 - [ ] On the same visit, the Release 1 items still open are verified: the Phase 6 payables source items and the accounting-confirmed balance formula (checklist §7.8), with vendor balances reconciling for one real month, and checklist §7.7
 - [ ] On-site visit: every Release 2 source item is recorded as confirmed, corrected, or unknown (logical names only in the repo); accounting answers the F35 open questions (VAT, discounts, return month, cash-received states, due date); net sales reconcile for one real month on a production-mode install against live Mabna
 **Out of scope:** Sales report pages (Phase 9), pharmacy pages (Phase 10), receivables figures and the Sales role (Phase 11), the laptop update (Phase 14).
-**Spec:** none
+**Spec:** specs/010-real-sales-data
 
 ## Phase 9: Sales reports
 

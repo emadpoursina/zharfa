@@ -24,6 +24,12 @@ public static class ReportKeys
     public const string DrillDownLines = "drill-down-lines";
     public const string Generated = "generated";
 
+    // Phase 8 (spec 010, T050): the Overview sales section and the receivables placeholder.
+    // Both are added now (not "when referenced"): the Data quality catalog lists them as affected
+    // reports of the sales/receivable rules, and the Phase 11 receivables reports reuse the key.
+    public const string OverviewSales = "overview-sales";
+    public const string Receivables = "receivables";
+
     // Phase 6: the four financial report keys (specs/008-vendor-financials, data-model §6).
     public const string VendorFinancials = "vendor-financials";
     public const string VendorFinancialsDetail = "vendor-financials-detail";
@@ -50,9 +56,11 @@ public static class ReportKeys
         (VendorFinancialsDetail, "نمای مالی تأمین‌کننده"),
         (VendorFinancialsHistory, "تاریخچهٔ پرداخت‌ها"),
         (VendorFinancialsOutstanding, "پرداخت‌های معوق"),
+        (OverviewSales, "نمای کلی فروش"),
+        (Receivables, "دریافتنی‌ها"),
     ];
 
-    /// <summary>The eighteen report keys in the data-model order.</summary>
+    /// <summary>The twenty report keys in the data-model order (Phase 8 adds the last two).</summary>
     public static IReadOnlyList<string> All { get; } = Entries.Select(entry => entry.Key).ToArray();
 
     /// <summary>Persian name of a report key. Unknown keys return the key itself.</summary>

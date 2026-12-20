@@ -259,3 +259,66 @@ public class PermissionMatrixTests
         return result;
     }
 }
+
+// ---- Phase 8 (spec 010, T043): the sales section rides the existing Overview permission ----
+
+public class Phase8SalesPermissionTests
+{
+    [Fact]
+    public void No_new_permission_or_role_was_added_for_sales()
+    {
+        // Phase 8 adds no role or permission: the Overview sales section is guarded by the existing
+        // Permissions.Overview, and the Sales role arrives only in Phase 11 (FR-024, FR-025).
+        Assert.Equal(
+            ["admin", "ai.query", "export", "overview", "purchasing.reports", "purchasing.transactions", "vendor.financials"],
+            typeof(Permissions).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+                .Select(field => (string)field.GetValue(null)!)
+                .OrderBy(value => value, StringComparer.Ordinal)
+                .ToList());
+
+        Assert.Equal(
+            ["admin", "finance", "management", "purchasing"],
+            typeof(Roles).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+                .Select(field => (string)field.GetValue(null)!)
+                .OrderBy(value => value, StringComparer.Ordinal)
+                .ToList());
+    }
+
+    [Fact]
+    public void The_overview_sales_section_needs_no_new_endpoint()
+    {
+        // The sales figures are an additive field of GET /api/overview/purchasing; the matrix above
+        // fails any endpoint that appears without a contract entry, so proving the sales data rides
+        // the Overview action is the same as proving no new action exists.
+        var overviewActions = typeof(Zharfa.Api.Controllers.OverviewController)
+            .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
+            .Select(method => method.Name)
+            .ToList();
+
+        Assert.Equal(["Purchasing"], overviewActions);
+        var authorize = typeof(Zharfa.Api.Controllers.OverviewController)
+            .GetCustomAttribute<AuthorizeAttribute>();
+        Assert.NotNull(authorize);
+        Assert.Equal(Permissions.Overview, authorize.Policy);
+    }
+
+    [Fact]
+    public void The_release1_role_permission_sets_are_unchanged()
+    {
+        // FR-025: the Overview stays visible to every role that holds the existing Overview
+        // permission, and the Phase 8 sales section adds no new grant or denial. The Release 1
+        // sets (all four roles hold the Overview) are therefore asserted verbatim.
+        Assert.True(RolePermissions.Has(Roles.Management, Permissions.Overview));
+        Assert.True(RolePermissions.Has(Roles.Admin, Permissions.Overview));
+        Assert.True(RolePermissions.Has(Roles.Purchasing, Permissions.Overview));
+        Assert.True(RolePermissions.Has(Roles.Finance, Permissions.Overview));
+        Assert.False(RolePermissions.Has(null, Permissions.Overview));
+        Assert.False(RolePermissions.Has("unknown-role", Permissions.Overview));
+
+        // The admin-only pages stay admin-only (Data sync and Data quality).
+        Assert.True(RolePermissions.Has(Roles.Admin, Permissions.Admin));
+        Assert.False(RolePermissions.Has(Roles.Management, Permissions.Admin));
+        Assert.False(RolePermissions.Has(Roles.Purchasing, Permissions.Admin));
+        Assert.False(RolePermissions.Has(Roles.Finance, Permissions.Admin));
+    }
+}

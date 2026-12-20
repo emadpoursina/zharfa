@@ -20,14 +20,30 @@ public static class ReconcileCli
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(args);
 
-        var isVendorBalance = ReconcileCommandLine.IsVendorBalance(args);
-        var parsed = isVendorBalance
-            ? ReconcileCommandLine.ParseVendorBalance(args)
-            : ReconcileCommandLine.Parse(args);
+        var isSales = ReconcileCommandLine.IsSales(args);
+        var isVendorBalance = !isSales && ReconcileCommandLine.IsVendorBalance(args);
+        var parsed = isSales
+            ? ReconcileCommandLine.ParseSales(args)
+            : isVendorBalance
+                ? ReconcileCommandLine.ParseVendorBalance(args)
+                : ReconcileCommandLine.Parse(args);
         if (parsed.Command is null)
         {
-            Console.Out.WriteLine(UsageErrorLine(parsed.Error ?? ReconcileCommandLine.Usage));
+            var usage = isSales ? ReconcileCommandLine.SalesUsage
+                : isVendorBalance ? ReconcileCommandLine.VendorBalanceUsage
+                : ReconcileCommandLine.Usage;
+            Console.Out.WriteLine(UsageErrorLine(parsed.Error ?? usage));
             return 2;
+        }
+
+        if (isSales)
+        {
+            // Phase 8 (spec 010, contracts/cli-and-config.md §1): reconcile sales beside the
+            // Release 1 commands; strict unavailable handling blocks sign-off with a non-zero exit.
+            var sales = services.GetRequiredService<SalesReconciliation>();
+            var salesReport = await sales.RunAsync(parsed.Command, cancellationToken);
+            Console.Out.WriteLine(salesReport.ToJsonLine(parsed.Command.ShowAmounts));
+            return salesReport.ExitCode;
         }
 
         if (isVendorBalance)

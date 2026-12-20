@@ -281,6 +281,67 @@ public class MabnaConnectorRefusalTests
         Assert.All(entries, e => Assert.False(MabnaObjectPolicy.IsExcluded(e.Split('.')[^1])));
     }
 
+    // ---- Phase 8 (spec 010, T029): the Release 2 sales tables obey the same connector gate ----
+
+    private static readonly string SalesExampleAllowlistPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-allowlist.example.txt");
+
+    [Theory]
+    [InlineData("dbo.SimPharmacy")]
+    [InlineData("dbo.SimRepresentative")]
+    [InlineData("dbo.SimSalesDoc")]
+    [InlineData("dbo.SimSalesItem")]
+    [InlineData("dbo.SimReceivableDoc")]
+    [InlineData("dbo.SimReceivableCheque")]
+    public async Task Release2_sales_table_not_on_the_allowlist_is_refused_with_zero_connections(string name)
+    {
+        // The purchasing example allowlist does not carry the sales objects: a configuration that
+        // forgets the sales allowlist must refuse every sales read before any connection.
+        var (reader, factory) = ReaderWith(SourceOptions(new[] { "dbo.SimVendor" }));
+
+        await Assert.ThrowsAsync<MabnaAccessDeniedException>(() => reader.ReadAsync(new MabnaQuery(name, new[] { "Id" })));
+        Assert.Equal(0, factory.Opens);
+    }
+
+    [Theory]
+    [InlineData("dbo.SimSalesDoc")]
+    [InlineData("dbo.SimSalesItem")]
+    [InlineData("dbo.SimPharmacy")]
+    public async Task Release2_sales_table_is_read_only_when_explicitly_configured_in_the_demo_test(string name)
+    {
+        // Control: the committed Sim* sales example allowlist admits the object and the read reaches
+        // the connection attempt, which this factory refuses. Only demo/simulator installs use it.
+        var options = SourceOptions(Array.Empty<string>());
+        options.AllowlistFile = SalesExampleAllowlistPath;
+        var (reader, factory) = ReaderWith(options);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reader.ReadAsync(new MabnaQuery(name, new[] { "Id" })));
+        Assert.Equal(1, factory.Opens);
+    }
+
+    [Theory]
+    [InlineData("INSERT INTO [dbo].[SimSalesDoc] VALUES (1)")]
+    [InlineData("UPDATE [dbo].[SimSalesDoc] SET [A] = 1")]
+    [InlineData("DELETE FROM [dbo].[SimSalesItem]")]
+    [InlineData("MERGE INTO [dbo].[SimSalesDoc] AS t USING (SELECT 1 AS [Id]) AS s ON t.[Id] = s.[Id] WHEN MATCHED THEN DELETE;")]
+    [InlineData("EXEC [dbo].[SimSalesReport]")]
+    [InlineData("TRUNCATE TABLE [dbo].[SimReceivableCheque]")]
+    [InlineData("DROP TABLE [dbo].[SimSalesItem]")]
+    public void Non_select_statements_against_release2_tables_are_refused(string sql) =>
+        Assert.False(MabnaSqlGuard.IsSingleSelect(sql, out _));
+
+    [Fact]
+    public void The_sales_example_allowlist_holds_only_sim_names_and_no_excluded_name()
+    {
+        var entries = MabnaObjectPolicy.LoadEntries(new MabnaSourceOptions { AllowlistFile = SalesExampleAllowlistPath }).ToList();
+
+        // Six made-up Sim* objects: the six physical tables of the seven Release 2 entities
+        // (dbo.SimSalesDoc holds both the invoice and the return, filtered by SimDocKind).
+        Assert.Equal(6, entries.Count);
+        Assert.All(entries, e => Assert.StartsWith("dbo.Sim", e, StringComparison.Ordinal));
+        Assert.All(entries, e => Assert.False(MabnaObjectPolicy.IsExcluded(e.Split('.')[^1])));
+    }
+
     /// <summary>Counts connection attempts; the attempt itself fails without touching any network.</summary>
     private sealed class CountingConnectionFactory(MabnaSourceOptions options)
         : MabnaConnectionFactory(Microsoft.Extensions.Options.Options.Create(options))

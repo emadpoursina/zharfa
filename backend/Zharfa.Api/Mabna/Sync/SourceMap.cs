@@ -130,6 +130,34 @@ public sealed class SourceMapPartialPayment
     public string? Status { get; set; }
 }
 
+/// <summary>
+/// Top-level sales discount basis (Phase 8, contracts/source-map.md): <c>value</c> plus its own
+/// <c>status</c>, independent of the Release 1 purchasing <c>discountBasis</c>. A missing item or an
+/// unusable status leaves the sales line-amount figures unavailable; it is never a load error.
+/// </summary>
+public sealed class SourceMapSalesDiscountBasis
+{
+    /// <summary>line | lineAndDocument.</summary>
+    public string? Value { get; set; }
+
+    /// <summary>confirmed | corrected | candidate | unknown.</summary>
+    public string? Status { get; set; }
+}
+
+/// <summary>
+/// Top-level shared-product-master marker (Phase 8): whether sales lines reference the purchasing
+/// product master. <c>shared</c> is a boolean once the status is <c>confirmed</c>/<c>corrected</c>;
+/// <c>unknown</c> is accepted and makes top products unavailable in production (on-site question,
+/// Phase 12 dependency).
+/// </summary>
+public sealed class SourceMapProductMaster
+{
+    public bool? Shared { get; set; }
+
+    /// <summary>confirmed | corrected | candidate | unknown.</summary>
+    public string? Status { get; set; }
+}
+
 /// <summary>One mapped source entity (vendor, product, invoice, return, line).</summary>
 public sealed class SourceMapEntity
 {
@@ -168,6 +196,17 @@ public sealed class SourceMapEntity
 
     /// <summary>Phase 2, optional: the drug group key of a product (product entity only).</summary>
     public SourceMapField? CategoryKey { get; set; }
+
+    // ---- Phase 8 (sales), all optional ----
+
+    /// <summary>Pharmacy (customer) key of a sales/receivable document header.</summary>
+    public SourceMapField? PharmacyKey { get; set; }
+
+    /// <summary>Sales representative key of a sales document header.</summary>
+    public SourceMapField? RepresentativeKey { get; set; }
+
+    /// <summary>Due date (receivableCheque), stored for later phases.</summary>
+    public SourceMapDateField? DueDate { get; set; }
 
     // ---- Phase 6 (vendor financials), all optional ----
 
@@ -239,6 +278,22 @@ public sealed class SourceMap
 
     /// <summary>Top-level partial-payment marker; null when the map does not declare one.</summary>
     public SourceMapPartialPayment? PartialPayment { get; private set; }
+
+    // ---- Phase 8 (sales, spec 010), all optional: missing entities keep a Release 1 map valid. ----
+
+    /// <summary>Top-level sales discount basis; null when the map does not declare one (sales figures unavailable).</summary>
+    public SourceMapSalesDiscountBasis? SalesDiscountBasis { get; private set; }
+
+    /// <summary>Top-level shared-product-master marker; null when the map does not declare one.</summary>
+    public SourceMapProductMaster? ProductMaster { get; private set; }
+
+    public SourceMapEntity? Pharmacy { get; private set; }
+    public SourceMapEntity? SalesRepresentative { get; private set; }
+    public SourceMapEntity? SalesInvoice { get; private set; }
+    public SourceMapEntity? SalesReturn { get; private set; }
+    public SourceMapEntity? SalesLine { get; private set; }
+    public SourceMapEntity? ReceivableDocument { get; private set; }
+    public SourceMapEntity? ReceivableCheque { get; private set; }
 
     /// <summary>Loads from <c>MabnaSync__SourceMapFile</c>; unset → not configured.</summary>
     public static SourceMapLoadResult LoadFromFile(string? path)
@@ -369,6 +424,46 @@ public sealed class SourceMap
                 map.PartialPayment = partialPayment;
             }
 
+            // Phase 8 optional top-level items (contracts/source-map.md). Absent is valid.
+            if (root.TryGetProperty("salesDiscountBasis", out var salesBasis) &&
+                salesBasis.ValueKind == JsonValueKind.Object)
+            {
+                var basisItem = new SourceMapSalesDiscountBasis();
+                if (TryString(salesBasis, "value", out var salesBasisValue))
+                {
+                    basisItem.Value = salesBasisValue;
+                }
+
+                if (TryString(salesBasis, "status", out var salesBasisStatus))
+                {
+                    basisItem.Status = salesBasisStatus;
+                }
+
+                map.SalesDiscountBasis = basisItem;
+            }
+
+            if (root.TryGetProperty("productMaster", out var productMaster) &&
+                productMaster.ValueKind == JsonValueKind.Object)
+            {
+                var master = new SourceMapProductMaster();
+                if (productMaster.TryGetProperty("shared", out var shared))
+                {
+                    master.Shared = shared.ValueKind switch
+                    {
+                        JsonValueKind.True => true,
+                        JsonValueKind.False => false,
+                        _ => null
+                    };
+                }
+
+                if (TryString(productMaster, "status", out var masterStatus))
+                {
+                    master.Status = masterStatus;
+                }
+
+                map.ProductMaster = master;
+            }
+
             if (!root.TryGetProperty("entities", out var entities) ||
                 entities.ValueKind != JsonValueKind.Object)
             {
@@ -389,6 +484,15 @@ public sealed class SourceMap
             map.PayableCheque = ReadEntity(entities, "payableCheque");
             map.VendorPayment = ReadEntity(entities, "vendorPayment");
             map.PaymentAllocation = ReadEntity(entities, "paymentAllocation");
+
+            // Phase 8 optional sales/receivable entities: absent keeps a Release 1 map valid.
+            map.Pharmacy = ReadEntity(entities, "pharmacy");
+            map.SalesRepresentative = ReadEntity(entities, "salesRepresentative");
+            map.SalesInvoice = ReadEntity(entities, "salesInvoice");
+            map.SalesReturn = ReadEntity(entities, "salesReturn");
+            map.SalesLine = ReadEntity(entities, "salesLine");
+            map.ReceivableDocument = ReadEntity(entities, "receivableDocument");
+            map.ReceivableCheque = ReadEntity(entities, "receivableCheque");
 
             var problems = new List<SourceMapProblem>();
             if (map.PurchaseInvoice is null)
@@ -534,6 +638,8 @@ public sealed class SourceMap
         entity.Vat = ReadField(element, "vat");
         entity.Code = ReadField(element, "code");
         entity.CategoryKey = ReadField(element, "categoryKey");
+        entity.PharmacyKey = ReadField(element, "pharmacyKey");
+        entity.RepresentativeKey = ReadField(element, "representativeKey");
         entity.Amount = ReadAmountField(element, "amount");
         entity.RemainingAmount = ReadAmountField(element, "remainingAmount");
         entity.InstrumentType = ReadField(element, "instrumentType");
@@ -605,6 +711,28 @@ public sealed class SourceMap
             }
 
             entity.ClearedAt = cf;
+        }
+
+        // Phase 8: receivableCheque.dueDate is a date field (stored for later phases).
+        if (element.TryGetProperty("dueDate", out var dueDate) && dueDate.ValueKind == JsonValueKind.Object)
+        {
+            var df = new SourceMapDateField();
+            if (TryString(dueDate, "column", out var dueColumn))
+            {
+                df.Column = dueColumn;
+            }
+
+            if (TryString(dueDate, "format", out var dueFormat))
+            {
+                df.Format = dueFormat;
+            }
+
+            if (TryString(dueDate, "status", out var dueStatus))
+            {
+                df.Status = dueStatus;
+            }
+
+            entity.DueDate = df;
         }
 
         if (element.TryGetProperty("cancelled", out var cancelled) && cancelled.ValueKind == JsonValueKind.Object)
@@ -730,6 +858,10 @@ public sealed class SourceMap
         {
             field.AmountSign = sign;
         }
+
+        // multiply is allowed on purchaseLine/salesLine grossAmount only, but it is read on every
+        // amount field so the validator can reject it wherever it does not belong.
+        field.Multiply = ReadStringList(element, "multiply");
 
         if (TryString(element, "status", out var status))
         {
