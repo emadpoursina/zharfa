@@ -286,11 +286,47 @@ python3 deploy/mabna-sim/gen_seed.py --capture $D/schema-capture-full.txt \
 
 ### 3. Gitignored outputs for the sync and the flows
 
-- `generated/purchase-source-map.json`: copy `example/purchase-source-map.example.json` and
-  replace each made-up object and column name in the example with the captured candidate name.
-  Keep every status `candidate`, `hostFiltered: false`, and the `discountBasis` the candidate
-  map uses (contracts/source-map.md).
-- `generated/allowlist.txt`: one `schema.object` per line for every object in that map. The
+- `generated/source-map.json`: the ONE merged map the demo/dev override mounts
+  (`docker-compose.purchasing-dev.yml`; `deploy/zharfa.sh` / `deploy/zharfa.ps1` precheck it) —
+  the committed Sim* purchase example deep-merged with the committed Sim* sales example
+  (Phase 8, spec 010; one file, so one sync configuration serves both release sets):
+
+  ```bash
+  mkdir -p deploy/mabna-sim/generated
+  jq -s '.[0] * .[1]' deploy/mabna-sim/example/purchase-source-map.example.json \
+      deploy/mabna-sim/example/sales-source-map.example.json \
+      > deploy/mabna-sim/generated/source-map.json
+  ```
+
+  (no `jq`? the same deep merge in `python3` — the merged entities plus the sales top-level
+  `salesDiscountBasis` and `productMaster` blocks:)
+
+  ```bash
+  python3 - <<'EOF'
+  import json
+  p = json.load(open('deploy/mabna-sim/example/purchase-source-map.example.json'))
+  s = json.load(open('deploy/mabna-sim/example/sales-source-map.example.json'))
+  p.update({k: v for k, v in s.items() if k != 'entities'})
+  p['entities'].update(s['entities'])
+  json.dump(p, open('deploy/mabna-sim/generated/source-map.json', 'w'),
+            ensure_ascii=False, indent=2)
+  EOF
+  ```
+
+  For the FULL simulator, replace each made-up object and column name in the merged file
+  with the captured candidate name — the purchase half from your existing Release 1 map, the
+  sales half from the gitignored candidate map (`deploy/mabna-config/sales-source-map.candidate.json`).
+  Keep every status `candidate`, `hostFiltered: false`, and the `discountBasis` /
+  `salesDiscountBasis` the candidate map uses (contracts/source-map.md).
+
+  **Release 1 checkouts** (pre-Phase-8 name `generated/purchase-source-map.json`): that file
+  is the purchase half — rename it to `generated/source-map.json` (`mv`) and merge the sales
+  entities (and, for the full simulator, the sales top-level blocks) in per the commands
+  above; no committed file reads the old name anymore, and the purchasing flows keep working
+  unchanged under the new name.
+- `generated/allowlist.txt`: one `schema.object` per line for every object in the merged map —
+  both example halves: `cat example/purchase-allowlist.example.txt example/sales-allowlist.example.txt
+  > generated/allowlist.txt` (or the candidate objects for the full simulator). The
   sync refuses a map whose object is not on the allowlist (contracts/source-map.md, rule 2).
 - `generated/src/purchasing-changes.sql`: hand-written simulator-only changes for Flow 6, run
   as `sa` in the simulator: add an invoice with lines, edit the line amount of one recent
@@ -390,7 +426,7 @@ tested (contracts/sim-bad-records.md). It is generic: every table and column nam
 
 ```bash
 # 1. Generate (writes two scripts into the gitignored generated/dq folder; the Jalali date is a day of the test month)
-python3 deploy/mabna-sim/dq_bad_records.py --map deploy/mabna-sim/generated/purchase-source-map.json --date 1405/07/15
+python3 deploy/mabna-sim/dq_bad_records.py --map deploy/mabna-sim/generated/source-map.json --date 1405/07/15
 
 # 2. Apply to the simulator only (sqlcmd -b stops at the first error; the password comes from the environment)
 sqlcmd -S 127.0.0.1,14330 -U sa -P "$MABNA_SIM_SA_PASSWORD" -b -i deploy/mabna-sim/generated/dq/dq-apply.sql
@@ -406,17 +442,191 @@ sqlcmd -S 127.0.0.1,14330 -U sa -P "$MABNA_SIM_SA_PASSWORD" -b -i deploy/mabna-s
 ```
 
 The apply script ends with the manifest (`issue_type`, `seeded`). Expected seeded counts with the example map and every
-item mapped: missing-values 5, duplicate-records 2, broken-relationships 4, inconsistent-product-ids 1, invalid-dates 5,
-unexpected-quantities 2, inconsistent-amounts 3. Records 17–23 are the Phase 6 financial rows (payable without vendor,
+item mapped: missing-values 5, duplicate-records 3, broken-relationships 4, inconsistent-product-ids 1, invalid-dates 5,
+unexpected-quantities 2, inconsistent-amounts 3. `duplicate-records` is 3, not 2, because two records clone the same
+template payment: record 21 (the future-dated payment) as well as record 23, and DU2 keeps only the lowest row of each
+(vendor, reference) group — the page therefore flags both payment clones next to record 5's cloned invoice. Records
+17–23 are the Phase 6 financial rows (payable without vendor,
 cheque vendor not in the master, future/too-early dates on payables, cheques and payments, cheque remaining above its
 face amount, duplicate payment reference); they are generated only when the map carries the financial entities, so a
 purchasing-only map keeps the earlier purchase counts (missing-values 4, duplicate-records 1, broken-relationships 3,
 invalid-dates 2, inconsistent-amounts 3). The tracked example maps no `purchaseInvoice.docDiscount` column, so its
 record 16 (document discount) is skipped; the skipped records are listed after the manifest.
 
-Counts rise by exactly the seeded number after the next sync; the synced copy already has baseline issues from the
+**Phase 8 sales rows (spec 010, T055).** Run the generator against the **merged** map (the purchase example plus
+`example/sales-source-map.example.json`, as in "Phase 8 sales scenario") and it also seeds the four Release 2 bad
+records: records 24–25 are sales lines (one without a product, one pointing at a product key that exists nowhere —
+`sales-line-unknown-product` × 2), records 26–27 are sales documents (one without a pharmacy, one pointing at a
+pharmacy key that exists nowhere — `sales-document-unknown-pharmacy` × 2), records 28–29 are a receivable document and
+a cheque without a pharmacy (`receivable-document-unknown-pharmacy`, `receivable-cheque-unknown-pharmacy`), and
+record 30 is the **control**: a cancelled receivable document without a pharmacy, which the rules must never flag
+(cancelled rows are excluded; the manifest lists it as a control row, not a count). A purchasing-only map (no sales
+entities) skips records 24–30 and keeps the exact Release 1 counts. The existing seven issue types and their counts
+are unchanged either way.
+
+Counts rise by the manifest's expected numbers above after the next sync — for `duplicate-records` that rise is 3, not
+2: the rules keep only the lowest row of each duplicate group, and both payment clones (records 21 and 23 share the
+template's vendor + reference) are flagged alongside record 5's cloned invoice. The synced copy already has baseline
+issues from the
 Phase 2 scenario, so compare with the baseline counts taken before applying (research R17). After the revert and the next
 sync the page returns to the baseline.
 
 The `generated/` folder is gitignored: the scripts and their output never enter the repository, and Zharfa itself never
 runs them. Use the simulator only; the scripts are for the offline development database.
+
+## Phase 8 sales scenario (spec 010)
+
+Synthetic sales and receivables data for the sales sync, `reconcile sales`, the Overview sales section and the
+Release 2 data-quality rules (quickstart Flows 1–10 of `specs/010-real-sales-data`). All names are made up
+(`Sim*`); no real row, pharmacy name or amount is ever read or embedded.
+
+**Tracked example (fully offline).** `example/schema-capture.example.txt` now carries the seven Release 2 roots
+as six made-up tables (`dbo.SimPharmacy`, `dbo.SimRepresentative`, `dbo.SimSalesDoc` — one table for the
+invoice/return entities, filtered by `SimDocKind` 21/22 —, `dbo.SimSalesItem`, `dbo.SimReceivableDoc`,
+`dbo.SimReceivableCheque`) with the columns the committed example map
+(`example/sales-source-map.example.json`) maps, including a `SimRowVer` `timestamp` column so the rowversion
+strategy is exercised (SQL Server fills it; the seed never inserts it), **plus the five Release 1
+product/purchase tables the merged map names** (`dbo.SimDrugGroup`, `dbo.SimProduct`, `dbo.SimInvDoc`,
+`dbo.SimRetDoc`, `dbo.SimInvDocItem` — the columns `example/purchase-source-map.example.json` maps), so a
+simulator built only from committed files serves both release sets (spec 010, T088: the merged map the demo/dev
+stack mounts no longer names objects the example capture lacks). The capture deliberately declares **no
+foreign key from the sales/receivables tables to `dbo.SimPharmacy`**: the demo cases below seed pharmacy keys
+that exist in no master (the unknown bucket the quality rules need), and a hard FK would reject those rows
+(Msg 547) — on the real source the unknown-key cases exist precisely because that reference is not enforced.
+`gen_schema.py` emits their DDL from the example capture, and `gen_seed.py --capture
+example/schema-capture.example.txt` seeds the demo cases below through the `SALES_EXAMPLE` hook (sales) and the
+`PURCHASE_EXAMPLE` hook (product master incl. the sales demo keys 501–503, purchase documents/lines with a
+cancelled invoice and a later-dated return, one purchase dated in `1405/07` like its vendor's payment) in
+`seedgen.py` (both keyed on those made-up names only — a real capture never carries them, so on-site
+generation is untouched; an unrecognised shape falls back to the generic filler):
+
+- pharmacies and representatives with Arabic ي/ك next to Persian ی/ک spellings;
+- invoices and returns dated `1403/12/30` and `1404/01/01` (month-edge dates; `SimDocDate` is the Jalali-int
+  `yyyymmdd` form the real capture stores);
+- a return dated in a later Jalali month than the invoice it returns, and a return with a document discount;
+- document and line discounts with VAT on the lines (basis `lineAndDocument` is the example map's candidate
+  `salesDiscountBasis`);
+- a cancelled receivable document and cheque (`SimIsCancelled = 1`; the sales headers use the `none` rule, so
+  their "cancelled" case is a deleted document — the Flow 5 change script deletes one);
+- a sales line with no product and a sales document with no pharmacy (the `sales-line-unknown-product` and
+  `sales-document-unknown-pharmacy` quality rows), plus a document whose pharmacy key is missing from the
+  master (the unknown bucket) — the product keys the sales lines use (501–503) **exist in the seeded
+  `dbo.SimProduct` master**, so those lines resolve and the only unknown-product rows are the intended ones
+  (the line without a product and dq record 25's no-master clone);
+- receivable documents and cheques with a known pharmacy, without one, and with a key missing from the master
+  (the `receivable-*-unknown-pharmacy` quality rows);
+- one empty Jalali month (1404/03) with no documents at all.
+
+The committed example map/allowlist is used only by the simulator/demo install: every item is
+`candidate`/`unknown`, so production treats them as unusable and a production configuration pointing at these
+`Sim*` objects/allowlist is refused (contracts/source-map.md, SourceMapGuardTests).
+
+**Full simulator (gitignored `generated/`, same pattern as the Phase 1–6 scenarios).** Add the candidate
+sales objects to `--roots` (they are real captured tables, so the closure pulls them and their FK parents) and
+cover the same edge cases in `generated/scenario.py`:
+
+```bash
+D=scratch/mabna-capture-output
+python3 deploy/mabna-sim/gen_schema.py $D/schema-capture-full.txt \
+  --definitions $D/definitions-full.sql --base-capture $D/schema-capture.txt \
+  --lookups $D/lookups.txt --row-counts $D/row-counts-full.txt \
+  --roots <base views,purchasing objects,candidate sales objects (comma-separated)>
+python3 deploy/mabna-sim/check_order.py
+python3 deploy/mabna-sim/gen_seed.py --capture $D/schema-capture-full.txt \
+  --selection deploy/mabna-sim/generated/selection.json --row-counts $D/row-counts-full.txt \
+  --lookups $D/lookups.txt --scenario deploy/mabna-sim/generated/scenario.py
+```
+
+Then build the simulator's merged map and allowlist (T020, developer/tester step): the sales
+entities go into the ONE merged map `generated/source-map.json` (§3 above — for the full
+simulator, copy `example/sales-source-map.example.json`'s entities into it and replace each made-up
+object and column name with the captured candidate name from the gitignored candidate map
+`deploy/mabna-config/sales-source-map.candidate.json`, prepared off-site from the capture metadata;
+real names live only there), and the sales objects join the same `generated/allowlist.txt`. Keep
+every status `candidate`, `hostFiltered: false`, and the sales basis the candidate map
+declares. Workers do not run installs or validation; the tester runs the quickstart flows.
+
+Gitignored output is not in a fresh worktree; copy the main checkout's output (adjust the path):
+
+```bash
+cp -R ../../../zharfa/deploy/mabna-sim/generated/. deploy/mabna-sim/generated/
+```
+
+The real source map stays gitignored under `deploy/mabna-config/` or `scratch/` with a distinct name — **never**
+under `deploy/mabna-sim/generated/`, which is reserved for the simulator's `Sim*`/candidate map, allowlist and
+generated outputs. Candidate items stay unusable in production until the on-site visit (checklist §7.9) marks
+them `confirmed`/`corrected`, and only then do the real objects join the live allowlist.
+
+### Full-volume benchmark (spec 010, US7, T056/T057)
+
+1. **Seed at full volume** (the 2026-11 capture's row counts, Sim* synthetic data, demo mode):
+
+   ```bash
+   python3 deploy/mabna-sim/gen_seed.py --capture deploy/mabna-sim/example/schema-capture.example.txt \
+       --scenario deploy/mabna-sim/generated/src/sales-full-volume.py \
+       --out deploy/mabna-sim/generated
+   python3 deploy/mabna-sim/check_order.py
+   docker compose -f deploy/docker-compose.mabna-sim.yml down -v && docker compose -f deploy/docker-compose.mabna-sim.yml up -d
+   ```
+
+   The scenario owns the six Sim* sales tables **plus the shared product master** (`SimProduct` seeded at
+   benchmark volume; its lines reference exactly that key range, so the benchmark's sales lines carry known
+   products and the unknown-product rule stays quiet) — the hand-built edge cases are NOT seeded here — a
+   full-volume run is a benchmark load. About 50,000 sales documents, 340,000+ sales lines, 4,000 products,
+   1,500 pharmacies, 8,000 receivable documents and 25,000 cheques over six Jalali years. For the FULL
+   simulator (real capture), the same scenario shape with the candidate names scales by
+   `--row-counts $D/row-counts-full.txt` and the `ROW_COUNTS` overrides. The generator batches every INSERT
+   into 500-row chunks separated by `GO`, so the generated seed loads through `sqlcmd -b` without manual
+   re-batching.
+
+2. **Time the runs** with `generated/src/sales-benchmark.sh` (gitignored): a first full load
+   including the sales tables, then a later incremental "Sync now", with the per-table counters and
+   the full-load-vs-incremental `fn_sync_fingerprint()` equality check against a second empty
+   database. Targets: first full load ≤ 30 min, later "Sync now" ≤ 15 min (PRD §8, FR-011). A miss
+   is recorded FAIL in `specs/010-real-sales-data/benchmark.md` and blocks sign-off until the sync
+   strategy/map is corrected and the benchmark passes.
+
+3. **Three-year Overview latency** (SC-010, T068): apply `generated/src/overview-three-year.sql`
+   to the local benchmark database (three Jalali years of synthetic synced sales data at a
+   representative volume — a benchmark-only PostgreSQL seed, reset with `-v seed=down`), sign in as
+   the Manager and measure `GET /api/overview/purchasing` p95 (< 2 s target); record it in the
+   benchmark file.
+
+Workers do not run installs or validation; the developer/tester runs these steps and records only
+durations, latencies and pass/fail — never rows, amounts or real names.
+
+### `reconcile sales` on the simulator and on-site (spec 010, T040)
+
+```bash
+# Simulator (demo install, synthetic Sim* data). Exit 0 when every metric passes.
+docker compose -f deploy/docker-compose.yml run --rm api reconcile sales --month 1405-07
+docker compose -f deploy/docker-compose.yml run --rm api reconcile sales --month 1405-07 --pharmacy <sim-key>
+docker compose -f deploy/docker-compose.yml run --rm api reconcile sales --month 1405-07 --basis lineAndDocument
+# Production-mode install (on-site, real Mabna): amounts are redacted unless --show-amounts is passed.
+dotnet run --project backend/Zharfa.Api -- reconcile sales --month YYYY-MM --pharmacy <key> [--basis line|lineAndDocument] [--show-amounts]
+```
+
+- The default basis comes from the map's sales-specific `salesDiscountBasis.value` (never the
+  purchasing basis); `--basis` overrides it for the run.
+- Metrics compared exactly: `net`, `gross`, `returns`, `discounts`, `vat`; each is logged as one
+  `reconciliation_run` row with the filter kind (`none` / `pharmacy` for `--pharmacy` / `product`).
+- **Exit codes**: 0 all pass; 1 any mismatch **or any unavailable metric** — for sales an
+  unavailable metric blocks sign-off and the run outcome is not `pass`; 2 usage/config/error.
+- A mismatch writes a `reconciliation.mismatch` audit row; in production the amounts stay on the
+  screen/database unless `--show-amounts` is passed.
+- The repository records only pass/fail outcomes for the on-site run (no amounts, rows or real
+  names) in `specs/010-real-sales-data/source-verification.md`.
+- `reconcile purchasing` and `reconcile vendor-balance` keep their Release 1 behavior (an
+  unavailable metric alone still exits 0 for them).
+
+### Flow 5 change strategies for the sales tables (spec 010, T028)
+
+`generated/src/sales-changes.sql` (gitignored, Sim* example names; rewrite with the candidate names
+from `deploy/mabna-config/sales-source-map.candidate.json` for the full simulator) seeds the added,
+edited and deleted sales rows of quickstart Flow 5: a new invoice with lines, a new return, an edited
+line amount (the `SimRowVer` rowversion column bumps itself), an edited document discount, a deleted
+recent return, the deleted lines of one document, **old-document deletions** dated more than 60 days
+before the run (the sync reads every header each run, so age must not matter), and one added
+receivable cheque without a pharmacy. Run it as `sa` inside the simulator only, then "Sync now" and
+compare `fn_sync_fingerprint()` against a fresh full load in a second empty database — incremental
+must equal full for every supported strategy. Zharfa itself never runs these scripts.

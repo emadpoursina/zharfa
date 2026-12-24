@@ -22,6 +22,9 @@ public static class SourceMapValidator
     /// <summary>The candidate balance mixes the code knows (contracts/source-map.md). Anything else is unknown.</summary>
     private static readonly string[] KnownBalanceMixes = { "openPayablesPlusUnpaidCheques" };
 
+    /// <summary>Statuses a top-level item may carry (contracts/source-map.md). Anything else is a validation error.</summary>
+    private static readonly string[] KnownStatuses = { "confirmed", "corrected", "candidate", "unknown" };
+
     /// <param name="policy">Connector policy used for rule 2 (exclusions + allowlist).</param>
     public static IReadOnlyList<SourceMapProblem> Validate(SourceMap? map, MabnaObjectPolicy policy)
     {
@@ -161,6 +164,16 @@ public static class SourceMapValidator
                     "clearedAt.format must be jalaliText, jalaliInt or gregorian."));
             }
 
+            // Phase 8: receivableCheque.dueDate is a date field like every other date.
+            if (entity.DueDate is not null &&
+                (string.IsNullOrWhiteSpace(entity.DueDate.Format) ||
+                 !DateFormats.Contains(entity.DueDate.Format)))
+            {
+                problems.Add(new SourceMapProblem("date-format-invalid",
+                    $"قالب تاریخ '{entity.DueDate.Format ?? "(خالی)"}' برای {entityName} نامعتبر است. " +
+                    "dueDate.format must be jalaliText, jalaliInt or gregorian."));
+            }
+
             if (entity.Change is not null &&
                 (string.IsNullOrWhiteSpace(entity.Change.Strategy) ||
                  !ChangeStrategies.Contains(entity.Change.Strategy)))
@@ -203,11 +216,11 @@ public static class SourceMapValidator
                 }
 
                 if (field is SourceMapAmountField { Multiply.Count: > 0 } &&
-                    !(entityName == "purchaseLine" && fieldName == "grossAmount"))
+                    !((entityName == "purchaseLine" || entityName == "salesLine") && fieldName == "grossAmount"))
                 {
                     problems.Add(new SourceMapProblem("multiply-not-allowed",
-                        $"multiply فقط برای purchaseLine.grossAmount مجاز است ({entityName}.{fieldName}). " +
-                        "multiply is allowed on purchaseLine.grossAmount only."));
+                        $"multiply فقط برای purchaseLine.grossAmount و salesLine.grossAmount مجاز است ({entityName}.{fieldName}). " +
+                        "multiply is allowed on purchaseLine.grossAmount and salesLine.grossAmount only."));
                 }
             }
 
@@ -249,7 +262,7 @@ public static class SourceMapValidator
             }
         }
 
-        // Rule 6: line linkage.
+        // Rule 6: line linkage (purchase).
         var invoice = map.PurchaseInvoice;
         var line = map.PurchaseLine;
         if (line is not null && line.DocumentKey?.HasColumns != true)
@@ -259,16 +272,80 @@ public static class SourceMapValidator
         }
 
         // Line documentKey text must be built like the header key text: same number of parts.
-        if (line?.DocumentKey is { HasColumns: true } documentKey)
+        if (line?.DocumentKey is { HasColumns: true } purchaseDocumentKey)
         {
             foreach (var (headerName, header) in new[] { ("purchaseInvoice", invoice), ("purchaseReturn", map.PurchaseReturn) })
             {
-                if (header?.Key is { HasColumns: true } headerKey && headerKey.ColumnList.Count != documentKey.ColumnList.Count)
+                if (header?.Key is { HasColumns: true } headerKey && headerKey.ColumnList.Count != purchaseDocumentKey.ColumnList.Count)
                 {
                     problems.Add(new SourceMapProblem("document-key-mismatch",
                         $"تعداد ستون‌های purchaseLine.documentKey با کلید {headerName} برابر نیست. " +
                         $"purchaseLine.documentKey must have as many columns as {headerName}.key."));
                 }
+            }
+        }
+
+        // Phase 8 validation addition 4: sales line linkage. The document key must exist and match the
+        // arity of each mapped sales header, so a line can be told which header type it belongs to.
+        var salesLine = map.SalesLine;
+        if (salesLine is not null && salesLine.DocumentKey?.HasColumns != true)
+        {
+            problems.Add(new SourceMapProblem("document-key-missing",
+                "salesLine.documentKey الزامی است. salesLine.documentKey is required."));
+        }
+
+        if (salesLine?.DocumentKey is { HasColumns: true } salesDocumentKey)
+        {
+            foreach (var (headerName, header) in new[] { ("salesInvoice", map.SalesInvoice), ("salesReturn", map.SalesReturn) })
+            {
+                if (header?.Key is { HasColumns: true } headerKey && headerKey.ColumnList.Count != salesDocumentKey.ColumnList.Count)
+                {
+                    problems.Add(new SourceMapProblem("document-key-mismatch",
+                        $"تعداد ستون‌های salesLine.documentKey با کلید {headerName} برابر نیست. " +
+                        $"salesLine.documentKey must have as many columns as {headerName}.key."));
+                }
+            }
+        }
+
+        // Phase 8: sales headers on the same object must be separable by their filters, like purchases.
+        if (map.SalesInvoice is { } salesInvoice && map.SalesReturn is { } salesReturn &&
+            !string.IsNullOrWhiteSpace(salesInvoice.Object) &&
+            string.Equals(salesInvoice.Object, salesReturn.Object, StringComparison.OrdinalIgnoreCase) &&
+            SameFilters(salesInvoice.Filter, salesReturn.Filter))
+        {
+            problems.Add(new SourceMapProblem("line-linkage-ambiguous",
+                "salesInvoice و salesReturn بدون filter قابل تفکیک نیستند؛ ارتباط خط‌ها مبهم است. " +
+                "Sales invoice and return entities without filters make line linkage ambiguous."));
+        }
+
+        // Phase 8 validation addition 7: productMaster.shared must be a boolean once its status is
+        // confirmed/corrected; unknown (or candidate) is accepted and only makes top products unavailable.
+        if (map.ProductMaster is { } productMaster &&
+            (string.Equals(productMaster.Status?.Trim(), "confirmed", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(productMaster.Status?.Trim(), "corrected", StringComparison.OrdinalIgnoreCase)) &&
+            productMaster.Shared is null)
+        {
+            problems.Add(new SourceMapProblem("product-master-shared-missing",
+                "productMaster.shared باید با status تأییدشده مقدار boolean داشته باشد. " +
+                "productMaster.shared must be a boolean when its status is confirmed or corrected."));
+        }
+
+        // Phase 8 validation addition 8: salesDiscountBasis (independent of the purchasing basis). A
+        // missing item, or an unknown/candidate status, is accepted for loading and only makes the
+        // dependent figures unavailable; a present item with a bad value or status is invalid.
+        if (map.SalesDiscountBasis is { } salesBasis)
+        {
+            var valueKnown = string.IsNullOrWhiteSpace(salesBasis.Value) ||
+                string.Equals(salesBasis.Value.Trim(), "line", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(salesBasis.Value.Trim(), "lineAndDocument", StringComparison.OrdinalIgnoreCase);
+            var statusKnown = string.IsNullOrWhiteSpace(salesBasis.Status) ||
+                KnownStatuses.Contains(salesBasis.Status.Trim());
+            if (!valueKnown || !statusKnown)
+            {
+                problems.Add(new SourceMapProblem("sales-discount-basis-invalid",
+                    $"پایه تخفیف فروش '{salesBasis.Value ?? "(خالی)"}' (status '{salesBasis.Status ?? "(خالی)"}') نامعتبر است؛ " +
+                    "فقط value=line|lineAndDocument و status در {confirmed, corrected, candidate, unknown} مجاز است. " +
+                    "salesDiscountBasis must be line or lineAndDocument with a known status."));
             }
         }
 
@@ -341,6 +418,13 @@ public static class SourceMapValidator
         yield return ("payableCheque", map.PayableCheque);
         yield return ("vendorPayment", map.VendorPayment);
         yield return ("paymentAllocation", map.PaymentAllocation);
+        yield return ("pharmacy", map.Pharmacy);
+        yield return ("salesRepresentative", map.SalesRepresentative);
+        yield return ("salesInvoice", map.SalesInvoice);
+        yield return ("salesReturn", map.SalesReturn);
+        yield return ("salesLine", map.SalesLine);
+        yield return ("receivableDocument", map.ReceivableDocument);
+        yield return ("receivableCheque", map.ReceivableCheque);
     }
 
     /// <summary>
@@ -379,11 +463,136 @@ public static class SourceMapValidator
         yield return ("state", entity.State);
         yield return ("clearedAt", entity.ClearedAt);
         yield return ("instrumentKey", entity.InstrumentKey);
+        yield return ("pharmacyKey", entity.PharmacyKey);
+        yield return ("representativeKey", entity.RepresentativeKey);
+        yield return ("dueDate", entity.DueDate);
         yield return ("date", entity.Date);
         yield return ("grossAmount", entity.GrossAmount);
         foreach (var filter in entity.Filter)
         {
             yield return ($"filter[{filter.Column}]", new SourceMapField { Column = filter.Column, Status = filter.Status });
         }
+    }
+}
+
+/// <summary>
+/// The production gate for the source map (Phase 8, spec 010 US3, FR-014):
+/// <list type="bullet">
+/// <item><b>Refusal:</b> a production configuration that points at the committed made-up
+/// <c>Sim*</c> example objects (the simulator/demo map and allowlist) is refused — the examples are
+/// demonstration stand-ins, never real objects.</item>
+/// <item><b>Warning:</b> a Release 2 entity that is mapped but <c>candidate</c>/<c>unknown</c> in
+/// production is never read (its source resolves to null and the run skips its table); the Data sync
+/// page surfaces one warning per skipped entity so the missing table counts are explained.</item>
+/// </list>
+/// Demo/simulator mode is untouched: it keeps using the committed <c>Sim*</c> example map/allowlist.
+/// </summary>
+public static class SourceMapProductionGate
+{
+    /// <summary>The made-up prefix of every committed example object (FR-003, SC-008).</summary>
+    public const string ExampleObjectPrefix = "Sim";
+
+    /// <summary>
+    /// Hard problems for a production map: every mapped object whose name carries the committed
+    /// example prefix. Empty in demo mode (the caller decides) and for a real-objects map.
+    /// </summary>
+    public static IReadOnlyList<SourceMapProblem> Problems(SourceMap? map)
+    {
+        var problems = new List<SourceMapProblem>();
+        if (map is null)
+        {
+            return problems;
+        }
+
+        foreach (var (entityName, entity) in AllEntities(map))
+        {
+            if (entity?.Object is null || !MabnaObjectPolicy.TryParse(entity.Object, out var name, out _))
+            {
+                continue;
+            }
+
+            if (name.Name.StartsWith(ExampleObjectPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add(new SourceMapProblem("example-object-in-production",
+                    $"در حالت production نقشه منبع به object نمونه‌ای {entityName} اشاره می‌کند؛ " +
+                    "objectهای نمونه‌ای (Sim*) فقط برای شبیه‌ساز/نمونه هستند. " +
+                    $"A production source map must not point at the made-up example object of {entityName} " +
+                    "(the Sim* examples are simulator/demo stand-ins)."));
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    /// Warnings for a production map: one per Release 2 entity that is mapped but unusable in
+    /// production (candidate/unknown, or a missing/unusable top-level sales item). The entity is
+    /// skipped — never read — and its figures read «داده در دسترس نیست». Messages name the logical
+    /// entity only; no real object name is carried.
+    /// </summary>
+    public static IReadOnlyList<string> Warnings(SourceMap? map, bool isProduction)
+    {
+        var warnings = new List<string>();
+        if (!isProduction || map is null)
+        {
+            return warnings;
+        }
+
+        foreach (var (entityName, entity) in SalesEntities(map))
+        {
+            if (entity is null)
+            {
+                continue; // absent entities are simply unmapped (a Release 1-only map)
+            }
+
+            if (string.IsNullOrWhiteSpace(entity.Object) || !SourceMap.IsStatusUsable(entity.Status, isProduction))
+            {
+                warnings.Add(
+                    $"نهاد {entityName} در حالت production تأیید نشده است و خوانده نمی‌شود؛ شمارنده‌های این جدول صفر می‌ماند و شکل‌های وابسته «داده در دسترس نیست» را نشان می‌دهند. " +
+                    $"Entity {entityName} is not verified for production and is never read; its table stays unsynced and the dependent figures show \"data unavailable\".");
+            }
+        }
+
+        if (map.SalesDiscountBasis is { } basis && !string.IsNullOrWhiteSpace(basis.Value) &&
+            !SourceMap.IsStatusUsable(basis.Status, isProduction))
+        {
+            warnings.Add(
+                "پایه تخفیف فروش (salesDiscountBasis) در حالت production تأیید نشده است؛ شکل‌های مبلغ ردیف فروش «داده در دسترس نیست» را نشان می‌دهند. " +
+                "The sales discount basis (salesDiscountBasis) is not verified for production; the sales line-amount figures show \"data unavailable\".");
+        }
+
+        return warnings;
+    }
+
+    private static IEnumerable<(string Name, SourceMapEntity? Entity)> AllEntities(SourceMap map)
+    {
+        yield return ("vendor", map.Vendor);
+        yield return ("product", map.Product);
+        yield return ("purchaseInvoice", map.PurchaseInvoice);
+        yield return ("purchaseReturn", map.PurchaseReturn);
+        yield return ("purchaseLine", map.PurchaseLine);
+        yield return ("productCategory", map.ProductCategory);
+        yield return ("payableDocument", map.PayableDocument);
+        yield return ("payableCheque", map.PayableCheque);
+        yield return ("vendorPayment", map.VendorPayment);
+        yield return ("paymentAllocation", map.PaymentAllocation);
+        yield return ("pharmacy", map.Pharmacy);
+        yield return ("salesRepresentative", map.SalesRepresentative);
+        yield return ("salesInvoice", map.SalesInvoice);
+        yield return ("salesReturn", map.SalesReturn);
+        yield return ("salesLine", map.SalesLine);
+        yield return ("receivableDocument", map.ReceivableDocument);
+        yield return ("receivableCheque", map.ReceivableCheque);
+    }
+
+    private static IEnumerable<(string Name, SourceMapEntity? Entity)> SalesEntities(SourceMap map)
+    {
+        yield return ("pharmacy", map.Pharmacy);
+        yield return ("salesRepresentative", map.SalesRepresentative);
+        yield return ("salesInvoice", map.SalesInvoice);
+        yield return ("salesReturn", map.SalesReturn);
+        yield return ("salesLine", map.SalesLine);
+        yield return ("receivableDocument", map.ReceivableDocument);
+        yield return ("receivableCheque", map.ReceivableCheque);
     }
 }

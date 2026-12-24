@@ -22,4 +22,10 @@
     <PackageReference Include="ClosedXML" Version="0.105.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The unit tests exercise per-figure availability/assembly helpers that stay out of the
+         public API (spec 010, US5 AC / SC-003). -->
+    <InternalsVisibleTo Include="Zharfa.Api.Tests" />
+  </ItemGroup>
+
 </Project>

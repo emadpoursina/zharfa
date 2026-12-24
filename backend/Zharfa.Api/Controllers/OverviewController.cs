@@ -11,6 +11,8 @@ using Zharfa.Api.Purchasing;
 /// <summary>
 /// <c>GET /api/overview/purchasing?month=YYYY-MM</c> (contracts/api.md §3): the Manager and Admin
 /// Overview of purchasing. The role check is enforced here on the server; the UI only shows the page.
+/// Phase 8 (spec 010): the same response gains an additive <c>sales</c> object (net sales beside the
+/// unchanged purchasing figures); no new endpoint, role or permission (FR-024).
 /// </summary>
 [ApiController]
 [Route("api/overview")]

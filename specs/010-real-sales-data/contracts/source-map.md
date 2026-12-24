@@ -1,0 +1,159 @@
+# Contract: Sales Source Map (gitignored JSON, Release 2 extension)
+
+The Release 1 contract (`specs/003-real-purchase-data/contracts/source-map.md`) still applies in
+full. This document adds the seven Release 2 logical entities. The real file is never committed:
+it lives at `MabnaSync__SourceMapFile` (gitignored, under `deploy/mabna-config/` or `scratch/` with
+a distinct name) and is **never** stored in `deploy/mabna-sim/generated/`, which is reserved for the
+simulator's `Sim*` map/allowlist and generated outputs. The simulator map lives under
+`deploy/mabna-sim/generated/`. The repository carries only the example with made-up `Sim*` names
+(`deploy/mabna-sim/example/sales-source-map.example.json` / merged example) and this contract.
+
+`version` stays `1`; all seven entities are optional so a Release 1 map loads and validates
+exactly as before (missing sales entities = sales figures unavailable, sync unchanged).
+
+## Added entities (shape)
+
+```jsonc
+{
+  "version": 1,
+  "verifiedOn": "1405-10-01",
+  "salesDiscountBasis": { "value": "lineAndDocument", "status": "candidate" },  // sales-specific basis: line | lineAndDocument
+  "productMaster": { "shared": true, "status": "candidate" },   // on-site question (Phase 12 dependency)
+
+  "entities": {
+    "pharmacy": {
+      "object": "dbo.SimPharmacy", "kind": "table", "hostFiltered": false, "status": "candidate",
+      "key":    { "column": "SimPharmacyId", "status": "candidate" },
+      "name":   { "column": "SimPharmacyName", "status": "candidate" },
+      "code":   { "column": "SimPharmacyCode", "status": "candidate" },   // optional
+      "active": { "column": null, "status": "unknown" },
+      "change": { "strategy": "full" }
+    },
+    "salesRepresentative": {
+      "object": "dbo.SimRepresentative", "kind": "table", "hostFiltered": false, "status": "candidate",
+      "key":  { "column": "SimRepId", "status": "candidate" },
+      "name": { "column": "SimRepName", "status": "candidate" },
+      "change": { "strategy": "full" }
+    },
+    "salesInvoice": {
+      "object": "dbo.SimSalesDoc", "kind": "table", "hostFiltered": false, "status": "candidate",
+      "filter":   [ { "column": "SimDocKind", "op": "Eq", "value": 21, "status": "candidate" } ],
+      "key":      { "column": "SimDocId", "status": "candidate" },
+      "number":   { "column": "SimDocNo", "status": "candidate" },
+      "pharmacyKey": { "column": "SimPharmacyId", "status": "candidate" },
+      "representativeKey": { "column": "SimRepId", "status": "candidate" },
+      "date":     { "column": "SimDocDate", "format": "jalaliInt", "status": "candidate" },
+      "docDiscount": { "column": "SimDocDisc", "status": "candidate" },
+      "cancelled": { "rule": "none", "status": "candidate" },
+      "change":   { "strategy": "rowversion", "column": "SimRowVer" }
+    },
+    "salesReturn": {
+      "object": "dbo.SimSalesDoc", "kind": "table", "hostFiltered": false, "status": "candidate",
+      "filter":   [ { "column": "SimDocKind", "op": "Eq", "value": 22, "status": "candidate" } ],
+      // same fields as salesInvoice; separate filter/codes
+      "key":      { "column": "SimDocId", "status": "candidate" },
+      "number":   { "column": "SimDocNo", "status": "candidate" },
+      "pharmacyKey": { "column": "SimPharmacyId", "status": "candidate" },
+      "representativeKey": { "column": "SimRepId", "status": "candidate" },
+      "date":     { "column": "SimDocDate", "format": "jalaliInt", "status": "candidate" },
+      "docDiscount": { "column": "SimDocDisc", "status": "candidate" },
+      "cancelled": { "rule": "none", "status": "candidate" },
+      "change":   { "strategy": "rowversion", "column": "SimRowVer" }
+    },
+    "salesLine": {
+      "object": "dbo.SimSalesItem", "kind": "table", "hostFiltered": false, "status": "candidate",
+      "key":         { "column": "SimItemId", "status": "candidate" },
+      "documentKey": { "column": "SimDocId", "status": "candidate" },
+      "productKey":  { "column": "SimProductId", "status": "candidate" },
+      "quantity":    { "column": "SimQty", "status": "candidate" },
+      "grossAmount": { "column": "SimLineAmount", "amountSign": "abs", "status": "candidate" },
+      "lineDiscount":{ "column": "SimDisc", "status": "candidate" },
+      "vat":         { "column": "SimVat", "status": "candidate" },
+      "change":      { "strategy": "idWatermark", "column": "SimItemId" }
+    },
+    "receivableDocument": {
+      "object": "dbo.SimReceivableDoc", "kind": "table", "hostFiltered": false, "status": "candidate",
+      "key":      { "column": "SimRecDocId", "status": "candidate" },
+      "number":   { "column": "SimRecDocNo", "status": "candidate" },
+      "pharmacyKey": { "column": "SimPharmacyId", "status": "candidate" },
+      "date":     { "column": "SimRecDate", "format": "jalaliText", "status": "candidate" },
+      "amount":   { "column": "SimRecAmount", "amountSign": "asIs", "status": "candidate" },
+      "cancelled": { "rule": "column", "column": "SimIsCancelled", "value": 1, "status": "candidate" },
+      "change":   { "strategy": "full" }
+    },
+    "receivableCheque": {
+      "object": "dbo.SimReceivableCheque", "kind": "table", "hostFiltered": false, "status": "candidate",
+      "key":        { "column": "SimChequeId", "status": "candidate" },
+      "pharmacyKey":{ "column": "SimPharmacyId", "status": "candidate" },
+      "date":       { "column": "SimChequeDate", "format": "jalaliText", "status": "candidate" },
+      "dueDate":    { "column": "SimDueDate", "format": "jalaliText", "status": "unknown" },
+      "amount":     { "column": "SimChequeAmount", "amountSign": "abs", "status": "candidate" },
+      "instrumentType": { "column": "SimChequeType", "status": "candidate" },
+      "state":      { "column": "SimChequeState", "status": "candidate" },
+      "cancelled":  { "rule": "column", "column": "SimIsCancelled", "value": 1, "status": "candidate" },
+      "change":     { "strategy": "full" }
+    }
+  }
+}
+```
+
+Notes:
+
+- `salesDiscountBasis` is the sales-specific discount basis (`value`: `line` or `lineAndDocument`,
+  with its own `status`), independent of the Release 1 purchasing `discountBasis` /
+  `Purchasing__DiscountBasis`. `Sales__DiscountBasis` defaults to this map value; in production an
+  explicit `Sales__DiscountBasis` that differs from the verified `salesDiscountBasis.value` is
+  refused, and a missing/unusable `salesDiscountBasis` makes the sales line-amount figures
+  unavailable (data-model.md §4).
+- `kind: "view"` requires an explicit `hostFiltered: false`; `hostFiltered: true` or missing on a
+  view is rejected for every Release 2 entity like every Release 1 entity. `HOST_ID()`-filtered
+  report views are never read or allowlisted.
+- `salesLine.documentKey` arity must match the invoice/return header `key` arity; the document
+  key's columns must be able to identify which header type (`invoice` filter vs `return` filter)
+  the line belongs to.
+- `productMaster.shared` (`true` | `false` | `null` with status) records the on-site answer to
+  whether sales lines use the purchasing product master. While `candidate`/`unknown` in production,
+  top products is unavailable; in demo/shared mode `salesLine.productKey` resolves against
+  `mabna.product`. When on-site finds a separate master, an optional `salesProduct` entity
+  (same fields as `product`: object, key, name, change) may be added and top products reads it.
+- `receivableDocument` / `receivableCheque` map only fields needed for sync and the pharmacy
+  quality rule in this phase; instrument type and state are stored for later phases but no
+  figure uses them.
+- Optional `memberKey`/fields for sales representative on invoices are stored for later phases;
+  no Phase 8 figure depends on the representative entity. A missing/unverified representative map
+  does not blank sales figures (it is not in any Phase 8 metric dependency).
+- Missing entity/field or status `unknown`/`candidate` in production does not fail map loading; it
+  makes dependent figures unavailable (see data-model.md §4).
+- All Release 1 validation rules still apply to each entity: identifier policy, hard exclusions,
+  allowlist membership, filter op/value, date format, change strategy, composite key/page column
+  rules, amount sign, cancelled rule.
+
+## Allowlist (production vs simulator/demo)
+
+- The simulator/demo allowlist comes from the committed example file with made-up `Sim*` object
+  names (`deploy/mabna-sim/example/sales-allowlist.example.txt`, or merged example) and is used
+  only by the simulator/demo install.
+- The production live allowlist keeps the Release 1 verified objects and gains a Release 2 object
+  only after the on-site source map marks all items the object backs as `confirmed` or
+  `corrected`. A map entity whose object is not on the allowlist or that is `candidate`/`unknown`
+  is never synced in production; validation reports the problem and the Data sync page shows it.
+- The committed example map/allowlist contains zero real Mabna object or column names.
+
+## Validation rule additions (startup and before every run)
+
+Reject the map (`source-map-invalid`) when any of these holds for a Release 2 entity or the top-level sales item:
+
+1. Identifier policy violation, hard-excluded name, or object not on the allowlist.
+2. `hostFiltered` is `true` or missing for a view.
+3. Invalid filter op/value, date format, amount sign or change strategy (same allowed sets as
+   Release 1).
+4. `salesLine.documentKey` missing or arity differs from `salesInvoice`/`salesReturn` keys.
+5. `salesLine.grossAmount.multiply` (if used) invalid or applied to another field.
+6. Composite key without `pageColumn`, or `idWatermark` header with composite key missing
+   `change.column`.
+7. `productMaster.shared` missing/not boolean when status is confirmed/corrected; unknown is
+   accepted and makes top products unavailable in production.
+8. `salesDiscountBasis.value`, when present, is not `line` or `lineAndDocument`, or its `status` is
+   not one of `confirmed`/`corrected`/`candidate`/`unknown` when present (`sales-discount-basis-invalid`).
+   A missing `salesDiscountBasis` or `unknown`/`candidate` status is accepted for map loading but is
+   not usable in production and makes the dependent sales line-amount figures unavailable.

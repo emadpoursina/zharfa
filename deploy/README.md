@@ -39,8 +39,9 @@ file exists (the local 9router network override). When `ZHARFA_DATA_MODE=demo`,
 `up` / `restart` also start `deploy/docker-compose.mabna-sim.yml` (if present)
 and include `deploy/docker-compose.purchasing-dev.yml` so the API mounts the
 simulator source map and allowlist. Production mode never adds that override.
-Requires `deploy/mabna-sim/generated/purchase-source-map.json` and
-`allowlist.txt` (see `deploy/mabna-sim/README.md`).
+Requires the merged simulator map `deploy/mabna-sim/generated/source-map.json`
+(the purchase example plus the sales example, built per `deploy/mabna-sim/README.md`
+§3 "Gitignored outputs") and `allowlist.txt`.
 
 ## Release bundles (the manager's laptop)
 
@@ -190,6 +191,8 @@ source data. A mismatch blocks sign-off. It runs in the API image and does not s
 docker compose -f deploy/docker-compose.yml run --rm api reconcile purchasing --month 1405-08
 docker compose -f deploy/docker-compose.yml run --rm api reconcile purchasing --month 1405-08 --vendor <sourceKey>
 docker compose -f deploy/docker-compose.yml run --rm api reconcile purchasing --month 1405-08 --basis lineAndDocument
+docker compose -f deploy/docker-compose.yml run --rm api reconcile sales --month 1405-08                 # Phase 8 (spec 010)
+docker compose -f deploy/docker-compose.yml run --rm api reconcile sales --month 1405-08 --pharmacy <sourceKey>
 ```
 
 - It needs at least one succeeded sync, `ConnectionStrings__Mabna`, the allowlist, the source map and `ZHARFA_DATA_MODE`.
@@ -238,7 +241,13 @@ documents every key with an empty value:
 - `ZHARFA_MABNA_CONFIG_DIR`: host folder with the source map and allowlist (default `./mabna-config`, i.e. `deploy/mabna-config/`).
 - `ConnectionStrings__Mabna`: read-only Mabna login. Blank keeps the connector disabled. Never commit it.
 - `MabnaSource__AllowlistFile`, `MabnaSource__CommandTimeoutSeconds` (default `60`): the read allowlist and per-query timeout.
-- `MabnaSync__SourceMapFile`: container path of the purchasing source map.
+- `MabnaSync__SourceMapFile`: container path of the source map. Phase 8: the map may carry the seven
+  Release 2 sales/receivables entities and the sales-specific `salesDiscountBasis`; the real map keeps a
+  distinct name under `deploy/mabna-config/` (or `scratch/`) and is never stored under
+  `deploy/mabna-sim/generated/`, which holds the simulator's `Sim*` map/allowlist only.
+- `Sales__DiscountBasis` (optional, Phase 8): the sales discount basis, `line` or `lineAndDocument`;
+  blank follows the map's `salesDiscountBasis.value`, and a production value that differs from the
+  verified map item refuses startup.
 - `Sync__NightlyEnabled` (`true`), `Sync__NightlyTime` (`02:00`), `Sync__TimeZone` (`Asia/Tehran`), `Sync__WeeklyFullLoadDay` (`Friday`), `Sync__PageSize` (`5000`, at most `MabnaSource__MaxRows`), `Sync__MaxRejectedRows` (`0`), `Sync__StaleAfterDays` (`35`). Blank means the default.
 - `ZHARFA_BACKUP_DIR` (default `./backups`, i.e. `deploy/backups/`, gitignored), `BACKUP_KEEP` (`10`), `Backup__TimeoutSeconds` (`900`): database backups (see Restore / backup).
 - `Purchasing__DiscountBasis`: `line` (default) or `lineAndDocument`.

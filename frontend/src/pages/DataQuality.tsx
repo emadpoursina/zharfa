@@ -79,7 +79,7 @@ function IssueCard({ issue, focused }: IssueCardProps) {
                   تاریخ
                 </th>
                 <th scope="col" className="px-3 py-2 text-right font-semibold">
-                  تأمین‌کننده
+                  تأمین‌کننده / داروخانه
                 </th>
                 <th scope="col" className="px-3 py-2 text-right font-semibold">
                   کالا
@@ -98,7 +98,7 @@ function IssueCard({ issue, focused }: IssueCardProps) {
                   <td className="px-3 py-2 whitespace-nowrap text-gray-800">
                     {example.dateJalali ? toPersianDigits(example.dateJalali) : '—'}
                   </td>
-                  <td className="px-3 py-2 text-gray-800">{example.vendor ?? '—'}</td>
+                  <td className="px-3 py-2 text-gray-800">{example.vendor ?? example.pharmacy ?? '—'}</td>
                   <td className="px-3 py-2 text-gray-800">{example.product ?? '—'}</td>
                   <td className="px-3 py-2 whitespace-nowrap text-gray-800">{example.fieldLabel}</td>
                 </tr>

@@ -313,7 +313,8 @@ public sealed class PurchaseRowMapper(PurchaseMapping mapping)
         return text.Length == 0 ? null : text;
     }
 
-    private static string TextOf(object? value) => value switch
+    /// <summary>Text value of a source cell: trimmed string, or the invariant text of a number, byte array or date.</summary>
+    public static string TextOf(object? value) => value switch
     {
         null => string.Empty,
         string s => s,

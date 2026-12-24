@@ -80,6 +80,9 @@ public sealed class SyncAdminController(
                 configured = overview.Source.Configured,
                 mapValid = overview.Source.MapValid,
                 mapProblems = overview.Source.MapProblems,
+                // Phase 8 (spec 010): non-refusing notes, e.g. sales entities not verified for
+                // production that are skipped and never read.
+                mapWarnings = overview.Source.Warnings,
             },
             schedule = new
             {
@@ -128,6 +131,7 @@ public sealed class SyncAdminController(
             updated = t.Updated,
             deleted = t.Deleted,
             rejected = t.Rejected,
+            warnings = t.Warnings,
         }).ToList(),
     };
 }

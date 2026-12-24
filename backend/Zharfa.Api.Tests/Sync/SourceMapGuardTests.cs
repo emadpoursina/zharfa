@@ -125,22 +125,283 @@ public class SourceMapGuardTests
         Assert.Equal(0, factory.Opens); // no connection to the source was opened
     }
 
+    // ---------------------------------------------------------------- Phase 8 (spec 010, T030/T031)
+
+    private static readonly string SalesExampleMapPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-source-map.example.json");
+
+    private static readonly string SalesExampleAllowlistPath =
+        Path.Combine(AppContext.BaseDirectory, "example", "sales-allowlist.example.txt");
+
+    /// <summary>The purchase example merged with the committed sales example (a full Phase 8 map).</summary>
+    private static JsonObject SalesJson()
+    {
+        var purchase = ExampleJson();
+        var sales = JsonNode.Parse(File.ReadAllText(SalesExampleMapPath))!.AsObject();
+        var entities = purchase["entities"]!.AsObject();
+        foreach (var (name, entity) in sales["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        purchase["salesDiscountBasis"] = sales["salesDiscountBasis"]!.DeepClone();
+        purchase["productMaster"] = sales["productMaster"]!.DeepClone();
+        return purchase;
+    }
+
+    [Fact]
+    public async Task Mapped_sales_object_missing_from_the_allowlist_is_refused_before_any_read()
+    {
+        // The purchase-only example allowlist does not carry the Sim* sales objects.
+        var json = SalesJson();
+        using var map = new TempMap(json);
+        var factory = new CountingConnectionFactory();
+        var (coordinator, store, worker) = Build(map.FilePath, factory, salesAllowlist: false);
+
+        var outcome = await coordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+
+        var rejected = Assert.IsType<SyncRejected>(outcome);
+        Assert.Equal("source-map-invalid", rejected.Reason);
+        Assert.Empty(store.Started);
+        Assert.Equal(0, factory.Opens);
+    }
+
+    [Theory]
+    [InlineData("dbo.scuSalesSecret")]
+    [InlineData("dbo.msgSalesSecret")]
+    public async Task Hard_excluded_mapped_sales_object_is_refused_before_any_read(string excluded)
+    {
+        var json = SalesJson();
+        Entity(json, "salesInvoice")["object"] = excluded;
+        await AssertRefusedBeforeAnyReadWithSalesAllowlist(json);
+    }
+
+    [Fact]
+    public async Task Sales_view_with_host_filtered_true_is_refused_before_any_read()
+    {
+        var json = SalesJson();
+        var invoice = Entity(json, "salesInvoice");
+        invoice["kind"] = "view";
+        invoice["hostFiltered"] = true;
+        await AssertRefusedBeforeAnyReadWithSalesAllowlist(json);
+    }
+
+    [Fact]
+    public async Task Sales_view_without_host_filtered_is_refused_before_any_read()
+    {
+        var json = SalesJson();
+        var line = Entity(json, "salesLine");
+        line["kind"] = "view";
+        line.Remove("hostFiltered");
+        await AssertRefusedBeforeAnyReadWithSalesAllowlist(json);
+    }
+
+    [Fact]
+    public async Task Demo_mode_accepts_the_committed_sim_example_sales_map()
+    {
+        // Control: the simulator/demo install uses the committed Sim* map/allowlist and the run starts.
+        using var map = new TempMap(SalesJson());
+        var factory = new CountingConnectionFactory();
+        var (coordinator, store, worker) = Build(map.FilePath, factory, salesAllowlist: true);
+
+        var outcome = await coordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+        await coordinator.WaitForActiveRunAsync();
+
+        Assert.IsType<SyncStarted>(outcome);
+        Assert.Single(worker.Requests);
+    }
+
+    [Fact]
+    public async Task Production_mode_refuses_a_configuration_pointing_at_the_sim_example_objects()
+    {
+        using var map = new TempMap(SalesJson());
+        var factory = new CountingConnectionFactory();
+        var (coordinator, store, worker) = Build(map.FilePath, factory, salesAllowlist: true, production: true);
+
+        var outcome = await coordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+
+        var rejected = Assert.IsType<SyncRejected>(outcome);
+        Assert.Equal("source-map-invalid", rejected.Reason);
+        Assert.Empty(store.Started);
+        Assert.Empty(worker.Requests);
+        Assert.Equal(0, factory.Opens);
+
+        // The refusal names the made-up example objects in its map problems (the 503 body carries
+        // the reason; the Data sync page lists the problems through the overview source status).
+        var check = await ProductionPreflightAsync(map.FilePath);
+        Assert.True(check.Refused);
+        Assert.Contains(check.MapProblems, problem => problem.Contains("Sim", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Production_mode_skips_candidate_sales_entities_and_reports_the_warning()
+    {
+        // A production map with candidate sales entities: the run still starts (Release 1 tables
+        // sync), the candidate entity is never read, and the preflight surfaces one warning
+        // per skipped entity for the Data sync page. The Release 1 entities are confirmed and
+        // renamed away from the Sim* example names so only the sales entities stay candidate.
+        var json = SalesJson();
+
+        // The optional Sim* example extras (product category, vendor financials) are not part of
+        // this production install: drop them so only the renamed purchase + candidate sales entities stay.
+        var entities = json["entities"]!.AsObject();
+        foreach (var name in new[] { "productCategory", "payableDocument", "payableCheque", "vendorPayment", "paymentAllocation" })
+        {
+            entities.Remove(name);
+        }
+
+        json.Remove("balanceFormula");
+        json.Remove("partialPayment");
+
+        foreach (var name in new[] { "vendor", "product", "purchaseInvoice", "purchaseReturn", "purchaseLine" })
+        {
+            var entity = Entity(json, name);
+            entity["object"] = "dbo.Real" + name;
+            ConfirmEveryStatus(entity);
+        }
+
+        foreach (var name in new[] { "pharmacy", "salesRepresentative", "salesInvoice", "salesReturn", "salesLine", "receivableDocument", "receivableCheque" })
+        {
+            Entity(json, name)["object"] = "dbo.Real" + name; // statuses stay candidate
+        }
+
+        using var renamed = new TempMap(json);
+        var factory = new CountingConnectionFactory();
+        var (coordinator, store, worker) = Build(renamed.FilePath, factory, allowlist: RealObjectsAllowlist(), production: true);
+        var (productionCoordinator, productionStore, productionWorker) = Build(renamed.FilePath, factory, allowlist: RealObjectsAllowlist(), production: true);
+
+        var outcome = await productionCoordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+        await productionCoordinator.WaitForActiveRunAsync();
+
+        Assert.IsType<SyncStarted>(outcome);
+        Assert.Single(productionWorker.Requests);
+
+        // The candidate sales entities resolve to nothing in production: the run never reads them.
+        var salesMapping = new SalesMapping(productionWorker.Requests[0].Map, isProduction: true);
+        Assert.Null(salesMapping.Pharmacy);
+        Assert.Null(salesMapping.SalesInvoice);
+        Assert.Null(salesMapping.SalesLine);
+        Assert.Null(salesMapping.ReceivableDocument);
+        Assert.Null(salesMapping.ReceivableCheque);
+
+        // The preflight surfaces the skipped entities as warnings on the Data sync page.
+        var check = await ProductionPreflightAsync(renamed.FilePath);
+        Assert.NotEmpty(check.Warnings);
+        Assert.Contains(check.Warnings, w => w.Contains("salesInvoice", StringComparison.Ordinal));
+        Assert.Contains(check.Warnings, w => w.Contains("salesDiscountBasis", StringComparison.Ordinal));
+    }
+
+    /// <summary>Sets every <c>candidate</c> status under the node to <c>confirmed</c> (test helper).</summary>
+    private static void ConfirmEveryStatus(JsonNode node)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var (name, child) in obj)
+                {
+                    if (name == "status" && child is JsonValue value && value.TryGetValue<string>(out var status) && status == "candidate")
+                    {
+                        obj["status"] = "confirmed";
+                    }
+                    else if (child is not null)
+                    {
+                        ConfirmEveryStatus(child);
+                    }
+                }
+
+                break;
+            case JsonArray array:
+                foreach (var child in array)
+                {
+                    if (child is not null)
+                    {
+                        ConfirmEveryStatus(child);
+                    }
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>The real preflight in production mode over the given map (warnings surface on Data sync).</summary>
+    private static async Task<SyncPreflightResult> ProductionPreflightAsync(string mapPath)
+    {
+        var sourceOptions = new MabnaSourceOptions
+        {
+            ConnectionString = "Server=unused.invalid;Database=unused;Integrated Security=true",
+            VerifyReadOnlyLogin = false,
+            AllowedObjects = RealObjectsAllowlist().ToList(),
+        };
+        var policy = new MabnaObjectPolicy(MabnaObjectPolicy.LoadEntries(sourceOptions));
+        var gate = new MabnaReadOnlyGate(
+            new CountingConnectionFactory(), policy, Options.Create(sourceOptions), NullLogger<MabnaReadOnlyGate>.Instance);
+        var preflight = new SyncPreflight(
+            Options.Create(sourceOptions),
+            Options.Create(new MabnaSyncOptions { SourceMapFile = mapPath }),
+            policy,
+            gate,
+            new DataModeOptions(DataModeOptions.Production));
+        return await preflight.CheckAsync(probeLogin: false, CancellationToken.None);
+    }
+
+    private static string[] RealObjectsAllowlist() =>
+        ["dbo.Realvendor", "dbo.Realproduct", "dbo.RealpurchaseInvoice", "dbo.RealpurchaseReturn", "dbo.RealpurchaseLine",
+         "dbo.Realpharmacy", "dbo.RealsalesRepresentative", "dbo.RealsalesInvoice", "dbo.RealsalesReturn",
+         "dbo.RealsalesLine", "dbo.RealreceivableDocument", "dbo.RealreceivableCheque"];
+
+    private async Task AssertRefusedBeforeAnyReadWithSalesAllowlist(JsonObject json)
+    {
+        using var map = new TempMap(json);
+        var factory = new CountingConnectionFactory();
+        var (coordinator, store, worker) = Build(map.FilePath, factory, salesAllowlist: true);
+
+        var outcome = await coordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+
+        var rejected = Assert.IsType<SyncRejected>(outcome);
+        Assert.Equal("source-map-invalid", rejected.Reason);
+        Assert.Empty(store.Started);
+        Assert.Empty(worker.Requests);
+        Assert.Equal(0, factory.Opens);
+    }
+
     private static JsonObject ExampleJson() =>
         JsonNode.Parse(File.ReadAllText(ExampleMapPath))!.AsObject();
 
     private static JsonObject Entity(JsonObject json, string name) =>
         json["entities"]!.AsObject()[name]!.AsObject();
 
+    /// <param name="salesAllowlist">Also mount the committed Sim* sales example allowlist (Phase 8).</param>
+    /// <param name="allowlist">Explicit allowlist entries; overrides the example files when set.</param>
+    /// <param name="production">Build the install in production mode (the Phase 8 production gate).</param>
     private static (SyncCoordinator Coordinator, RecordingStore Store, RecordingWorker Worker) Build(
         string mapPath,
-        CountingConnectionFactory factory)
+        CountingConnectionFactory factory,
+        bool salesAllowlist = false,
+        string[]? allowlist = null,
+        bool production = false)
     {
         var sourceOptions = new MabnaSourceOptions
         {
             ConnectionString = "Server=unused.invalid;Database=unused;Integrated Security=true",
             VerifyReadOnlyLogin = false,
-            AllowlistFile = ExampleAllowlistPath,
         };
+        if (allowlist is not null)
+        {
+            sourceOptions.AllowedObjects = allowlist.ToList();
+        }
+        else
+        {
+            var entries = MabnaObjectPolicy.LoadEntries(
+                new MabnaSourceOptions { AllowlistFile = ExampleAllowlistPath }).ToList();
+            if (salesAllowlist)
+            {
+                entries.AddRange(MabnaObjectPolicy.LoadEntries(
+                    new MabnaSourceOptions { AllowlistFile = Path.Combine(AppContext.BaseDirectory, "example", "sales-allowlist.example.txt") }));
+            }
+
+            sourceOptions.AllowedObjects = entries;
+        }
+
         var policy = new MabnaObjectPolicy(MabnaObjectPolicy.LoadEntries(sourceOptions));
         var gate = new MabnaReadOnlyGate(factory, policy, Options.Create(sourceOptions), NullLogger<MabnaReadOnlyGate>.Instance);
         var preflight = new SyncPreflight(
@@ -148,7 +409,7 @@ public class SourceMapGuardTests
             Options.Create(new MabnaSyncOptions { SourceMapFile = mapPath }),
             policy,
             gate,
-            new DataModeOptions(DataModeOptions.Demo));
+            new DataModeOptions(production ? DataModeOptions.Production : DataModeOptions.Demo));
         var store = new RecordingStore();
         var worker = new RecordingWorker();
         var coordinator = new SyncCoordinator(

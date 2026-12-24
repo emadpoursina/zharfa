@@ -162,3 +162,76 @@ read or allowlisted for these items either.
 - [ ] **Dev** Copy the logical statuses and the verification date into
   `specs/008-vendor-financials/source-verification.md`, and the on-site `reconcile vendor-balance` pass or fail
   (no amounts). Pass: the file holds logical item names only.
+
+### 7.9 Release 2 items (sales and receivables)
+
+**Not run yet (2026-12-19):** the off-site Phase 8 work (spec 010, `specs/010-real-sales-data/`) prepared a
+candidate mapping for all seven Release 2 logical source items from the 2026-11 capture; every item is
+`candidate`/`unknown` and production treats both as unusable. Run this section on the Release 2 Phase 8 visit,
+with 7.7, 7.8 and the one-month vendor-balance reconcile. Same rules as 7.1–7.8: **catalog metadata and
+owner-approved aggregate probes only**; the repository records logical item names, statuses and pass/fail only —
+never amounts, rows or real object names (the real names live only in the gitignored map
+`deploy/mabna-config/sales-source-map.candidate.json` and its corrected successor). Mabna stays read-only:
+`HOST_ID()`-filtered report views are never read or allowlisted for these items either, the live allowlist gains
+a Release 2 object only after its items are marked `confirmed`/`corrected`, and the committed `Sim*` example
+map/allowlist stays simulator/demo-only. **The on-site exit criterion stays unticked until this section runs.**
+
+- [ ] **Dev** Pharmacy (customer) master: object, key (captured PK is composite — center + code), name column and
+  collation (Arabic ي vs Persian ی), optional display code, active marker (a lookup code, not boolean — decide
+  how or whether it maps). Pass: recorded `confirmed`/`corrected` per item in the gitignored map; an
+  owner-approved customer count matches the catalog row count.
+- [ ] **Dev** Sales representative master: object, key, name column; the representative link on the sales
+  headers. Pass: recorded; stored but no Phase 8 figure depends on it.
+- [ ] **Dev** Sales invoice header: object, key (composite), document number column, pharmacy key, representative
+  key, document date column and its stored format (the capture shows `yyyymmdd` Jalali ints in a char column),
+  the operation code or filter that selects invoices (the capture shows the operation code living in Mabna's own
+  view layer, not on the table — confirm which filter keeps final invoices only), the cancelled treatment (the
+  capture shows cancel-by-deleting-lines + zeroed header: confirm the `none` rule), and the document-discount
+  column. Pass: recorded per item.
+- [ ] **Dev** Sales return header: object, key, filter/operation code that selects customer returns and keeps
+  them apart from purchase returns on the same object, the account-table filter question (the purchase side
+  filters by the company account table — confirm the customer equivalent or that the operation code alone
+  separates them), pharmacy key, date, cancelled rule, document discount. Pass: recorded.
+- [ ] **Dev** Sales line: object, key, the **document-key link** and its arity against both headers, product key
+  (the shared-product-master question below), quantity, gross amount (one column or quantity × price), amount
+  sign, line discount, **and which table holds the return lines** — the capture shows return headers and return
+  lines in the inventory document tables, so confirm how return lines are selected and whether the map contract
+  needs an extension for them. Pass: recorded; until the return-line source is answered, the returns figure
+  stays a candidate value.
+- [ ] **Dev** Receivable document: object, key, document number, pharmacy link, date format, amount, cancelled
+  rule — and the higher question of **which object the Phase 11 receivables formula should read** (the capture
+  shows several candidates: the sales open-items set, the receipt voucher pair, the opening table). Record the
+  candidate; Phase 11 decides the formula. Pass: recorded `candidate`.
+- [ ] **Dev** Receivable cheque: object, key, pharmacy link (the capture's merged-person link is indirect —
+  confirm the join to the customer master), issue-date column and format (the raw column holds `yy/mm/dd` with
+  placeholder values; the expanded column holds `yyyymmdd`), due date, amount and sign, instrument type, the
+  state source (the capture holds states in a separate process table keyed by cheque — confirm the last-state
+  rule), the cancelled treatment, and **which filter keeps customer (incoming) cheques apart from outgoing
+  payments on the same object**. Pass: recorded.
+- [ ] **Dev** Amount unit: confirm Rial with the owner for every sales/receivables amount column.
+- [ ] **Dev** Change markers: the capture shows no rowversion/modified columns on any sales object — confirm
+  with the owner/operator which change marker (if any) each table has, or that the full-read strategy stays.
+  Pass: strategy recorded per table; the full-volume benchmark stays binding either way.
+- [ ] **Dev** `salesDiscountBasis` (the sales-specific basis, its own status, independent of purchasing): walk
+  the owner's own "what does your sales report total subtract" answer — line discounts only, or line + document
+  discounts. Pass: value + status recorded in the map and in `docs/metrics/sales.md`.
+- [ ] **Dev** `productMaster.shared`: confirm whether sales lines reference the same product master as
+  purchases. Pass: recorded `confirmed` (true/false); while unverified only top products reads «داده در
+  دسترس نیست».
+- [ ] **Dev** F35 accounting questions, answered by the owner/accounting:
+  - [ ] Sales VAT treatment: which column holds it (the capture suggests a discount-table-derived amount, not a
+    line column), exclusive or inclusive, and how a return's VAT is treated.
+  - [ ] Sales discount treatment: line and document discounts as the net-sales definition assumes; any
+    post-invoice discounts that belong to cash received instead.
+  - [ ] Return month: a return counts in its own document month (the default), or in the original invoice's month.
+  - [ ] Cash-received states (for Phase 11): which instrument states and receipt types count as cash received,
+    and the date basis (cleared date vs receipt date).
+  - [ ] Due date semantics (for Phase 11): what the cheque due date means for aging.
+- [ ] **Dev** Production-mode real-month net-sales reconcile: run `reconcile sales --month YYYY-MM --pharmacy
+  <key>` on a production-mode install against live Mabna (`--show-amounts` only on the on-site screen; the
+  command exits non-zero when any metric is unavailable and unavailable blocks sign-off). Pass: every metric
+  `pass`; record ONLY pass/fail in `specs/010-real-sales-data/source-verification.md` (no amounts, rows or real
+  names). A mismatch blocks sign-off.
+- [ ] **Dev** Copy the logical statuses, accounting's answers and the verification date into
+  `specs/010-real-sales-data/source-verification.md`. Pass: the file holds logical names only, every item
+  `confirmed`/`corrected`/`unknown`, and the on-site exit criterion is ticked only after this visit.

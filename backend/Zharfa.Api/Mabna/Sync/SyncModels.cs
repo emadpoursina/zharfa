@@ -114,7 +114,29 @@ public static class LogicalTables
     public const string VendorPayment = "vendor_payment";
     public const string PaymentAllocation = "payment_allocation";
 
+    // Phase 8 (spec 010), optional sales/receivable tables. Also not in <see cref="SyncOrder"/>: a
+    // Release 1-only map syncs unchanged, and a mapped sales entity that fails still fails the run.
+    // <see cref="SalesSyncOrder"/> holds the Release 2 order (research R4).
+    public const string Pharmacy = "pharmacy";
+    public const string SalesRepresentative = "sales_representative";
+    public const string SalesInvoice = "sales_invoice";
+    public const string SalesReturn = "sales_return";
+    public const string SalesLine = "sales_line";
+    public const string ReceivableDocument = "receivable_document";
+    public const string ReceivableCheque = "receivable_cheque";
+
     public static readonly IReadOnlyList<string> SyncOrder = [Vendor, Product, Invoice, Return, Line];
+
+    /// <summary>
+    /// Release 2 run order (research R4): masters first (pharmacy, sales_representative after
+    /// vendor/product), then documents (sales_invoice, sales_return, receivable_document), then
+    /// dependent rows (sales_line, receivable_cheque). Optional entities absent from the map are
+    /// skipped, so a Release 1-only map syncs unchanged.
+    /// </summary>
+    public static readonly IReadOnlyList<string> SalesSyncOrder =
+    [
+        Pharmacy, SalesRepresentative, SalesInvoice, SalesReturn, ReceivableDocument, SalesLine, ReceivableCheque,
+    ];
 }
 
 /// <summary>

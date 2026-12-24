@@ -46,6 +46,7 @@ var syncSettings = SyncOptions.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(syncSettings));
 builder.Services.Configure<MabnaSyncOptions>(builder.Configuration.GetSection(MabnaSyncOptions.SectionName));
 builder.Services.Configure<PurchasingOptions>(builder.Configuration.GetSection(PurchasingOptions.SectionName));
+builder.Services.Configure<SalesOptions>(builder.Configuration.GetSection(SalesOptions.SectionName));
 
 // Fail fast, before any database work, on settings that cannot be honoured: an unknown
 // Sync__TimeZone, a Sync__PageSize above the effective MabnaSource__MaxRows, or a
@@ -63,6 +64,21 @@ var discountBasisError = PurchasingDiscountBasis.Validate(
 if (discountBasisError is not null)
 {
     throw new InvalidOperationException(discountBasisError);
+}
+
+// Phase 8 (spec 010, T039): the sales-specific basis. An invalid value, or a production value that
+// differs from the VERIFIED map salesDiscountBasis, refuses startup (FR-015, like the purchasing
+// rule); a missing or unverified map item never refuses — the dependent figures stay unavailable.
+var startupSalesSettings = builder.Configuration.GetSection(SalesOptions.SectionName).Get<SalesOptions>() ?? new SalesOptions();
+var startupSourceMap = SourceMap.LoadFromFile(startupSourceMapFile).Map;
+var salesBasisError = SalesDiscountBasis.Validate(
+    startupSalesSettings.DiscountBasis,
+    dataMode.IsProduction,
+    startupSourceMap?.SalesDiscountBasis?.Value,
+    startupSourceMap?.SalesDiscountBasis?.Status);
+if (salesBasisError is not null)
+{
+    throw new InvalidOperationException(salesBasisError);
 }
 
 // Data-quality settings (spec 005, US4): the earliest plausible document date. An invalid value refuses startup and names the key.
@@ -130,10 +146,13 @@ builder.Services.AddMabnaSource(builder.Configuration);
 // Purchasing sync (spec 003, US2): store, runner, coordinator and the nightly scheduler.
 builder.Services.AddPurchasingSync(builder.Configuration, builder.Environment, dataMode);
 builder.Services.AddSingleton<PurchasingReconciliation>();
+builder.Services.AddSingleton<SalesReconciliation>();
 // Phase 6 (spec 008 US4): `reconcile vendor-balance` beside `reconcile purchasing` (contracts/cli-and-config.md).
 builder.Services.AddSingleton<Zharfa.Api.Purchasing.VendorBalanceReconciliation>();
 // Overview (spec 003, US5): server-side purchasing figures for Manager and Admin (contracts/api.md §3).
+// Phase 8 (spec 010): the sales section composes beside the purchasing figures in the same response.
 builder.Services.AddScoped<PurchasingOverviewService>();
+builder.Services.AddScoped<SalesOverviewService>();
 // Purchasing reports (spec 004): report engine, vendor directory and profile, vendor comparison (contracts/api.md).
 builder.Services.AddScoped<Zharfa.Api.Purchasing.Reports.PurchasingReportService>();
 builder.Services.AddScoped<Zharfa.Api.Purchasing.Reports.VendorDirectoryService>();

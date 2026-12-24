@@ -83,6 +83,60 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
                 AfterTable(request, completed);
             }
 
+            // Phase 8 (spec 010, research R4): the seven optional Release 2 tables in the same single
+            // transaction, after Release 1 — masters, documents, then dependent rows. Entities absent
+            // from the map (or unusable in this data mode) are skipped, so a Release 1-only map syncs
+            // unchanged; a mapped sales entity that fails fails the whole run like any other table.
+            var salesMapping = new SalesMapping(request.Map, request.IsProduction);
+            var salesMapper = new SalesRowMapper(salesMapping);
+            // Every sales block below needs the mapper, so it is set before them, unconditionally:
+            // a map without pharmacy (absent or candidate) only skips the pharmacy table and makes
+            // pharmacy-dependent figures unavailable — it must not null-crash the remaining
+            // sales blocks (which would roll back the whole sync, Release 1 included).
+            run.SalesMapping = salesMapping;
+            run.SalesMapper = salesMapper;
+            if (salesMapping.Pharmacy is { } pharmacySource)
+            {
+                completed.Add(await SyncSalesMastersAsync(run, LogicalTables.Pharmacy, pharmacySource, SalesMasterKind.Pharmacy, cancellationToken));
+                AfterTable(request, completed);
+            }
+
+            if (salesMapping.SalesRepresentative is { } representativeSource)
+            {
+                completed.Add(await SyncSalesMastersAsync(run, LogicalTables.SalesRepresentative, representativeSource, SalesMasterKind.Representative, cancellationToken));
+                AfterTable(request, completed);
+            }
+
+            if (salesMapping.SalesInvoice is { } invoiceSource)
+            {
+                completed.Add(await SyncSalesDocumentsAsync(run, LogicalTables.SalesInvoice, invoiceSource, SalesMapping.InvoiceDocType, cancellationToken));
+                AfterTable(request, completed);
+            }
+
+            if (salesMapping.SalesReturn is { } returnSource)
+            {
+                completed.Add(await SyncSalesDocumentsAsync(run, LogicalTables.SalesReturn, returnSource, SalesMapping.ReturnType, cancellationToken));
+                AfterTable(request, completed);
+            }
+
+            if (salesMapping.ReceivableDocument is { } receivableSource)
+            {
+                completed.Add(await SyncReceivableDocumentsAsync(run, LogicalTables.ReceivableDocument, receivableSource, cancellationToken));
+                AfterTable(request, completed);
+            }
+
+            if (salesMapping.SalesLine is { } lineSource)
+            {
+                completed.Add(await SyncSalesLinesAsync(run, LogicalTables.SalesLine, lineSource, cancellationToken));
+                AfterTable(request, completed);
+            }
+
+            if (salesMapping.ReceivableCheque is { } chequeSource)
+            {
+                completed.Add(await SyncReceivableChequesAsync(run, LogicalTables.ReceivableCheque, chequeSource, cancellationToken));
+                AfterTable(request, completed);
+            }
+
             await RelinkAsync(connection, tx, cancellationToken);
             await tx.CommitAsync(cancellationToken);
             return new SyncRunResult(completed);
@@ -262,6 +316,16 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
 
         await using var detachProduct = Cmd(run.Connection, run.Tx, DetachProductSql);
         await detachProduct.ExecuteNonQueryAsync(cancellationToken);
+
+        // Phase 8 (pr-review C1, FR-008/FR-025): a synced sales line holds the same product_id FK
+        // (0012, no ON DELETE action), so a product that leaves the source must detach them too —
+        // otherwise the delete below fails on sales_line_product_id_fkey and rolls back the single
+        // sync transaction, wedging every later "Sync now" for Release 1 and Release 2 alike. The
+        // line keeps its product_source_key: RelinkAsync restores product_id when the key maps to a
+        // live product again, and a NULL product otherwise counts under «نامشخص»
+        // (sales-line-unknown-product) instead of failing the run.
+        await using var detachSalesLines = Cmd(run.Connection, run.Tx, DetachSalesLineProductSql);
+        await detachSalesLines.ExecuteNonQueryAsync(cancellationToken);
         await using var deleteProduct = Cmd(run.Connection, run.Tx, DeleteProductSql);
         return Convert.ToInt32(await deleteProduct.ExecuteScalarAsync(cancellationToken));
     }
@@ -452,6 +516,656 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
     }
 
     // ---------------------------------------------------------------- lines
+
+    // ---------------------------------------------------------------- sales (Phase 8, spec 010)
+
+    private enum SalesMasterKind
+    {
+        Pharmacy,
+        Representative,
+    }
+
+    /// <summary>
+    /// Pharmacy / sales representative masters: read in full on every run with a key diff, whatever
+    /// change marker the map gives them (the Release 1 masters' rule, research R5). A deleted master
+    /// detaches its referencing rows first (they keep the source key and land in the unknown bucket).
+    /// </summary>
+    private async Task<SyncTableCounts> SyncSalesMastersAsync(
+        RunState run,
+        string table,
+        SalesMasterSource source,
+        SalesMasterKind kind,
+        CancellationToken cancellationToken)
+    {
+        var state = run.StateOf(table);
+        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun, isDocument: false);
+        var counters = new TableCounters(table);
+        var mapper = run.SalesMapper!;
+
+        await foreach (var page in run.Pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, source.Columns, plan.PageColumn, WithChangePredicate(source.Filters, plan)),
+                           cancellationToken))
+        {
+            var batch = new Dictionary<string, SalesMasterRecord>(StringComparer.Ordinal);
+            foreach (var row in page)
+            {
+                counters.Read++;
+                var mapped = kind == SalesMasterKind.Pharmacy ? mapper.MapPharmacy(row) : mapper.MapRepresentative(row);
+                if (mapped.RejectReason is not null)
+                {
+                    counters.Reject(mapped.RejectReason, PurchaseRowMapper.KeyOf(row, source.KeyColumns));
+                    continue;
+                }
+
+                batch[mapped.Record!.SourceKey] = mapped.Record;
+            }
+
+            if (batch.Count == 0)
+            {
+                continue;
+            }
+
+            var (inserted, updated) = await UpsertSalesMastersAsync(run, kind, batch.Values.ToList(), cancellationToken);
+            counters.Inserted += inserted;
+            counters.Updated += updated;
+            await StageKeysAsync(run, kind == SalesMasterKind.Pharmacy ? StagePharmacySql : StageRepresentativeSql,
+                batch.Keys.ToArray(), cancellationToken);
+        }
+
+        counters.EnsureWithinRejectLimit(run.Request.MaxRejectedRows);
+
+        if (plan.DeleteScope == DeleteScope.AllUnseen)
+        {
+            counters.Deleted = await DeleteUnseenSalesMastersAsync(run, kind, cancellationToken);
+        }
+
+        await SaveStateAsync(run, table, new ChangeMarker(ChangeStrategy.Full, null), null, fullRead: true, state, cancellationToken);
+        return counters.ToCounts();
+    }
+
+    private static async Task<(int Inserted, int Updated)> UpsertSalesMastersAsync(
+        RunState run,
+        SalesMasterKind kind,
+        IReadOnlyList<SalesMasterRecord> records,
+        CancellationToken cancellationToken)
+    {
+        var cmd = kind == SalesMasterKind.Pharmacy ? Cmd(run.Connection, run.Tx, UpsertPharmacySql) : Cmd(run.Connection, run.Tx, UpsertRepresentativeSql);
+        cmd.Parameters.AddWithValue("keys", records.Select(r => r.SourceKey).ToArray());
+        cmd.Parameters.AddWithValue("names", records.Select(r => r.NameFa).ToArray());
+        if (kind == SalesMasterKind.Pharmacy)
+        {
+            cmd.Parameters.AddWithValue("codes", records.Select(r => r.Code).ToArray());
+            cmd.Parameters.AddWithValue("actives", records.Select(r => r.IsActiveSource is null ? null : (r.IsActiveSource.Value ? "true" : "false")).ToArray());
+        }
+
+        cmd.Parameters.AddWithValue("synced_at", run.Request.StartedAt);
+        await using (cmd)
+        {
+            return await ReadCountsAsync(cmd, cancellationToken);
+        }
+    }
+
+    private static async Task<int> DeleteUnseenSalesMastersAsync(RunState run, SalesMasterKind kind, CancellationToken cancellationToken)
+    {
+        if (kind == SalesMasterKind.Pharmacy)
+        {
+            await using (var detachSales = Cmd(run.Connection, run.Tx, DetachPharmacySalesDocumentsSql))
+            {
+                await detachSales.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var detachReceivable = Cmd(run.Connection, run.Tx, DetachPharmacyReceivablesSql))
+            {
+                await detachReceivable.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var delete = Cmd(run.Connection, run.Tx, DeleteUnseenPharmaciesSql))
+            {
+                return Convert.ToInt32(await delete.ExecuteScalarAsync(cancellationToken));
+            }
+        }
+
+        await using (var detach = Cmd(run.Connection, run.Tx, DetachRepresentativeSalesDocumentsSql))
+        {
+            await detach.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using (var delete = Cmd(run.Connection, run.Tx, DeleteUnseenRepresentativesSql))
+        {
+            return Convert.ToInt32(await delete.ExecuteScalarAsync(cancellationToken));
+        }
+    }
+
+    /// <summary>
+    /// Sales invoice/return headers: the Release 1 document rules — full read (idWatermark/full) or
+    /// changed rows plus a key-only pass (rowversion/modifiedAt) so deletions reach the copy; deleted
+    /// headers cascade their lines (ON DELETE CASCADE) into the line deleted count.
+    /// </summary>
+    private async Task<SyncTableCounts> SyncSalesDocumentsAsync(
+        RunState run,
+        string table,
+        SalesDocumentSource source,
+        string docType,
+        CancellationToken cancellationToken)
+    {
+        var state = run.StateOf(table);
+        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun, isDocument: true);
+        var tracker = new ChangeTracker(source.Change, source.KeyColumns[0], state.Watermark);
+        var counters = new TableCounters(table);
+        var mapper = run.SalesMapper!;
+        var rejectedKeys = new List<string>();
+
+        await foreach (var page in run.Pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, source.Columns, plan.PageColumn, WithChangePredicate(source.Filters, plan)),
+                           cancellationToken))
+        {
+            var batch = new Dictionary<string, SalesDocumentRecord>(StringComparer.Ordinal);
+            foreach (var row in page)
+            {
+                counters.Read++;
+                var keyText = PurchaseRowMapper.KeyOf(row, source.KeyColumns);
+                if (!tracker.Observe(row))
+                {
+                    counters.Reject("change-marker-invalid", keyText);
+                    AddRejectedKey(rejectedKeys, keyText);
+                    continue;
+                }
+
+                var mapped = docType == SalesMapping.InvoiceDocType ? mapper.MapInvoice(row) : mapper.MapReturn(row);
+                if (mapped.RejectReason is not null)
+                {
+                    counters.Reject(mapped.RejectReason, keyText);
+                    AddRejectedKey(rejectedKeys, keyText);
+                    continue;
+                }
+
+                batch[mapped.Record!.SourceKey] = mapped.Record;
+            }
+
+            if (batch.Count == 0)
+            {
+                continue;
+            }
+
+            var (inserted, updated) = await UpsertSalesDocumentsAsync(run, batch.Values.ToList(), cancellationToken);
+            counters.Inserted += inserted;
+            counters.Updated += updated;
+            await StageSalesDocumentsAsync(run, docType, batch.Keys.ToArray(), cancellationToken);
+        }
+
+        if (plan.KeyPass)
+        {
+            await StageAllSalesDocumentKeysAsync(run, source, docType, cancellationToken);
+        }
+
+        counters.EnsureWithinRejectLimit(run.Request.MaxRejectedRows);
+
+        if (plan.KeyPass && rejectedKeys.Count > 0)
+        {
+            var (documents, lines) = await DeleteRejectedSalesDocumentsAsync(run, docType, rejectedKeys, cancellationToken);
+            counters.Deleted += documents;
+            run.CascadedSalesLineDeletes += lines;
+        }
+
+        if (plan.DeleteScope == DeleteScope.AllUnseen)
+        {
+            var (documents, lines) = await DeleteUnseenSalesDocumentsAsync(run, docType, cancellationToken);
+            counters.Deleted += documents;
+            run.CascadedSalesLineDeletes += lines;
+        }
+
+        await SaveStateAsync(run, table, source.Change, tracker.Watermark, plan.FullRead, state, cancellationToken);
+        return counters.ToCounts();
+    }
+
+    private static async Task StageAllSalesDocumentKeysAsync(
+        RunState run,
+        SalesDocumentSource source,
+        string docType,
+        CancellationToken cancellationToken)
+    {
+        await foreach (var page in run.Pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, source.KeyColumns, source.Key, source.Filters),
+                           cancellationToken))
+        {
+            var keys = page
+                .Select(row => PurchaseRowMapper.KeyOf(row, source.KeyColumns))
+                .OfType<string>()
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            if (keys.Length > 0)
+            {
+                await StageSalesDocumentsAsync(run, docType, keys, cancellationToken);
+            }
+        }
+    }
+
+    private static async Task<(int Inserted, int Updated)> UpsertSalesDocumentsAsync(
+        RunState run,
+        IReadOnlyList<SalesDocumentRecord> records,
+        CancellationToken cancellationToken)
+    {
+        var cmd = Cmd(run.Connection, run.Tx, UpsertSalesDocumentSql);
+        cmd.Parameters.AddWithValue("keys", records.Select(r => r.SourceKey).ToArray());
+        cmd.Parameters.AddWithValue("types", records.Select(r => r.DocType).ToArray());
+        cmd.Parameters.AddWithValue("numbers", records.Select(r => r.DocNumber).ToArray());
+        cmd.Parameters.AddWithValue("pharmacies", records.Select(r => r.PharmacySourceKey).ToArray());
+        cmd.Parameters.AddWithValue("representatives", records.Select(r => r.RepresentativeSourceKey).ToArray());
+        cmd.Parameters.AddWithValue("dates", records.Select(r => r.DocumentDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("jys", records.Select(r => r.JalaliYear.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("jms", records.Select(r => r.JalaliMonth.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("jds", records.Select(r => r.JalaliDay.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("cancelled", records.Select(r => r.Cancelled ? "true" : "false").ToArray());
+        cmd.Parameters.AddWithValue("discounts", records.Select(r => r.DocDiscount.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("synced_at", run.Request.StartedAt);
+        await using (cmd)
+        {
+            return await ReadCountsAsync(cmd, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Deletes local sales documents of one type whose key was not staged by this run (a full read or
+    /// the key-only pass). Returns the document count and the sales lines removed with them by
+    /// ON DELETE CASCADE (sync_log, T025).
+    /// </summary>
+    private static async Task<(int Documents, int Lines)> DeleteUnseenSalesDocumentsAsync(RunState run, string docType, CancellationToken cancellationToken)
+    {
+        await using var cmd = Cmd(run.Connection, run.Tx, DeleteUnseenSalesDocumentsSql);
+        cmd.Parameters.AddWithValue("doc_type", docType);
+        return await ReadDeleteCountsAsync(cmd, cancellationToken);
+    }
+
+    private static async Task<(int Documents, int Lines)> DeleteRejectedSalesDocumentsAsync(
+        RunState run,
+        string docType,
+        IReadOnlyList<string> keys,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = Cmd(run.Connection, run.Tx, DeleteRejectedSalesDocumentsSql);
+        cmd.Parameters.AddWithValue("doc_type", docType);
+        cmd.Parameters.AddWithValue("keys", keys.Distinct(StringComparer.Ordinal).ToArray());
+        return await ReadDeleteCountsAsync(cmd, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sales lines. Like the headers, the table is read in full (idWatermark/full) or through its change
+    /// marker plus a key-only pass (rowversion/modifiedAt); a line is stored only when its document key
+    /// resolves to exactly one synced sales document type, and lines removed with their header are
+    /// counted in the deleted rows (ON DELETE CASCADE + the unseen-key diff).
+    /// </summary>
+    private async Task<SyncTableCounts> SyncSalesLinesAsync(
+        RunState run,
+        string table,
+        SalesLineSource source,
+        CancellationToken cancellationToken)
+    {
+        var state = run.StateOf(table);
+        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun, isDocument: true);
+        var tracker = new ChangeTracker(source.Change, source.KeyColumns[0], state.Watermark);
+        var counters = new TableCounters(table);
+        var mapper = run.SalesMapper!;
+        var documents = await LoadSalesDocumentIndexAsync(run, cancellationToken);
+        var rejectedPairs = new List<(string Document, string Key)>();
+
+        await foreach (var page in run.Pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, source.Columns, plan.PageColumn, WithChangePredicate(Array.Empty<MabnaFilter>(), plan)),
+                           cancellationToken))
+        {
+            var batch = new Dictionary<(long Document, string Key), (string DocumentKey, SalesLineRecord Record)>();
+            foreach (var row in page)
+            {
+                counters.Read++;
+
+                // Lines of documents that are not synced sales documents (other source documents)
+                // are skipped before mapping, so their contents can never reject rows.
+                var documentKey = PurchaseRowMapper.KeyOf(row, source.DocumentKey);
+                if (documentKey is not null &&
+                    (!documents.TryGetValue(documentKey, out var known) || (known.Invoice is null && known.Return is null)))
+                {
+                    counters.Note("non-sales-document");
+                    continue;
+                }
+
+                var keyText = PurchaseRowMapper.KeyOf(row, source.KeyColumns);
+                if (!tracker.Observe(row))
+                {
+                    counters.Reject("change-marker-invalid", keyText);
+                    AddRejectedLinePair(rejectedPairs, documentKey, keyText);
+                    continue;
+                }
+
+                var mapped = mapper.MapLine(row);
+                if (mapped.RejectReason is not null)
+                {
+                    counters.Reject(mapped.RejectReason, keyText);
+                    AddRejectedLinePair(rejectedPairs, documentKey, keyText);
+                    continue;
+                }
+
+                var record = mapped.Record!;
+                var ids = documents[record.DocumentSourceKey];
+                if (ids.Invoice is not null && ids.Return is not null)
+                {
+                    counters.Reject("ambiguous-document", record.SourceKey);
+                    AddRejectedLinePair(rejectedPairs, documentKey, keyText);
+                    continue;
+                }
+
+                var documentId = (ids.Invoice ?? ids.Return)!.Value;
+                if (mapped.Warning is not null)
+                {
+                    counters.Warnings++;
+                }
+
+                batch[(documentId, record.SourceKey)] = (record.DocumentSourceKey, record);
+            }
+
+            if (batch.Count == 0)
+            {
+                continue;
+            }
+
+            var (inserted, updated) = await UpsertSalesLinesAsync(run, batch, cancellationToken);
+            counters.Inserted += inserted;
+            counters.Updated += updated;
+            await StageSalesLinesAsync(run, batch.Keys, cancellationToken);
+        }
+
+        if (plan.KeyPass)
+        {
+            // Stage every (document, line) source key, not only the changed rows, so the deletes below
+            // see the whole source (the same rule as the headers).
+            await StageAllSalesLineKeysAsync(run, source, cancellationToken);
+        }
+
+        counters.EnsureWithinRejectLimit(run.Request.MaxRejectedRows);
+
+        if (plan.KeyPass && rejectedPairs.Count > 0)
+        {
+            counters.Deleted += await DeleteRejectedSalesLinesAsync(run, rejectedPairs, cancellationToken);
+        }
+
+        // Lines removed with their header (ON DELETE CASCADE) are counted here too (FR-009).
+        counters.Deleted += run.CascadedSalesLineDeletes;
+        if (plan.DeleteScope == DeleteScope.AllUnseen)
+        {
+            await using (var delete = Cmd(run.Connection, run.Tx, DeleteUnseenSalesLinesSql))
+            {
+                counters.Deleted += Convert.ToInt32(await delete.ExecuteScalarAsync(cancellationToken));
+            }
+        }
+
+        await SaveStateAsync(run, table, source.Change, tracker.Watermark, plan.FullRead, state, cancellationToken);
+        return counters.ToCounts();
+    }
+
+    private static void AddRejectedLinePair(List<(string Document, string Key)> pairs, string? documentKey, string? lineKey)
+    {
+        if (documentKey is not null && lineKey is not null)
+        {
+            pairs.Add((documentKey, lineKey));
+        }
+    }
+
+    private static async Task StageAllSalesLineKeysAsync(
+        RunState run,
+        SalesLineSource source,
+        CancellationToken cancellationToken)
+    {
+        await foreach (var page in run.Pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, [.. source.KeyColumns, .. source.DocumentKey], source.Key, Array.Empty<MabnaFilter>()),
+                           cancellationToken))
+        {
+            var pairs = new List<(long Document, string Key)>();
+            foreach (var row in page)
+            {
+                var documentKey = PurchaseRowMapper.KeyOf(row, source.DocumentKey);
+                var lineKey = PurchaseRowMapper.KeyOf(row, source.KeyColumns);
+                if (documentKey is null || lineKey is null)
+                {
+                    continue;
+                }
+
+                var documentId = ResolveSalesDocumentId(run, documentKey);
+                if (documentId is not null)
+                {
+                    pairs.Add((documentId.Value, lineKey));
+                }
+            }
+
+            if (pairs.Count > 0)
+            {
+                await StageSalesLinesAsync(run, pairs, cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>The stored document id of a source key, when the key resolves to exactly one synced sales document type.</summary>
+    private static long? ResolveSalesDocumentId(RunState run, string documentKey)
+    {
+        var index = run.SalesDocumentIndex!;
+        if (!index.TryGetValue(documentKey, out var ids) || (ids.Invoice is null && ids.Return is null) ||
+            (ids.Invoice is not null && ids.Return is not null))
+        {
+            return null;
+        }
+
+        return (ids.Invoice ?? ids.Return)!.Value;
+    }
+
+    private static async Task<(int Inserted, int Updated)> UpsertSalesLinesAsync(
+        RunState run,
+        Dictionary<(long Document, string Key), (string DocumentKey, SalesLineRecord Record)> batch,
+        CancellationToken cancellationToken)
+    {
+        var rows = batch.Values.Select(v => v.Record).ToList();
+        var cmd = Cmd(run.Connection, run.Tx, UpsertSalesLineSql);
+        cmd.Parameters.AddWithValue("docs", batch.Keys.Select(k => k.Document.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("keys", rows.Select(r => r.SourceKey).ToArray());
+        cmd.Parameters.AddWithValue("products", rows.Select(r => r.ProductSourceKey).ToArray());
+        cmd.Parameters.AddWithValue("quantities", rows.Select(r => r.Quantity?.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("grosses", rows.Select(r => r.GrossAmount.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("discounts", rows.Select(r => r.LineDiscount.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("vats", rows.Select(r => r.VatAmount?.ToString(CultureInfo.InvariantCulture)).ToArray());
+        await using (cmd)
+        {
+            return await ReadCountsAsync(cmd, cancellationToken);
+        }
+    }
+
+    private static async Task<int> DeleteRejectedSalesLinesAsync(
+        RunState run,
+        IReadOnlyList<(string Document, string Key)> pairs,
+        CancellationToken cancellationToken)
+    {
+        if (pairs.Count == 0)
+        {
+            return 0;
+        }
+
+        await using var cmd = Cmd(run.Connection, run.Tx, DeleteRejectedSalesLinesSql);
+        cmd.Parameters.AddWithValue("docKeys", pairs.Select(p => p.Document).Distinct(StringComparer.Ordinal).ToArray());
+        cmd.Parameters.AddWithValue("keys", pairs.Select(p => p.Key).Distinct(StringComparer.Ordinal).ToArray());
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken));
+    }
+
+    private async Task<Dictionary<string, SalesDocumentIds>> LoadSalesDocumentIndexAsync(RunState run, CancellationToken cancellationToken)
+    {
+        var index = new Dictionary<string, SalesDocumentIds>(StringComparer.Ordinal);
+        await using var cmd = Cmd(run.Connection, run.Tx, "SELECT doc_type, source_key, document_id FROM mabna.sales_document");
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var docType = reader.GetString(0);
+            var key = reader.GetString(1);
+            var id = reader.GetInt64(2);
+            index.TryGetValue(key, out var current);
+            current ??= new SalesDocumentIds(null, null);
+            index[key] = docType == SalesMapping.InvoiceDocType
+                ? current with { Invoice = id }
+                : current with { Return = id };
+        }
+
+        run.SalesDocumentIndex = index;
+        return index;
+    }
+
+    /// <summary>Receivable documents: small tables read in full with a key diff (the financial pattern).</summary>
+    private async Task<SyncTableCounts> SyncReceivableDocumentsAsync(
+        RunState run,
+        string table,
+        ReceivableDocumentSource source,
+        CancellationToken cancellationToken)
+    {
+        var counters = new TableCounters(table);
+        var mapper = run.SalesMapper!;
+        var rejectedKeys = new List<string>();
+
+        await foreach (var page in run.Pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, source.Columns, source.Key, source.Filters),
+                           cancellationToken))
+        {
+            var batch = new Dictionary<string, ReceivableDocumentRecord>(StringComparer.Ordinal);
+            foreach (var row in page)
+            {
+                counters.Read++;
+                var keyText = PurchaseRowMapper.KeyOf(row, source.KeyColumns);
+                var mapped = mapper.MapReceivableDocument(row);
+                if (mapped.RejectReason is not null)
+                {
+                    counters.Reject(mapped.RejectReason, keyText);
+                    AddRejectedKey(rejectedKeys, keyText);
+                    continue;
+                }
+
+                batch[mapped.Record!.SourceKey] = mapped.Record;
+            }
+
+            if (batch.Count == 0)
+            {
+                continue;
+            }
+
+            var (inserted, updated) = await UpsertReceivableDocumentsAsync(run, batch.Values.ToList(), cancellationToken);
+            counters.Inserted += inserted;
+            counters.Updated += updated;
+            await StageKeysAsync(run, StageReceivableDocumentSql, batch.Keys.ToArray(), cancellationToken);
+        }
+
+        counters.EnsureWithinRejectLimit(run.Request.MaxRejectedRows);
+
+        if (rejectedKeys.Count > 0)
+        {
+            // A full read stages every source key, so the unseen-key delete below already drops the
+            // stale copies of rejected rows; nothing extra to delete here.
+        }
+
+        await using (var delete = Cmd(run.Connection, run.Tx, DeleteUnseenReceivableDocumentsSql))
+        {
+            counters.Deleted = Convert.ToInt32(await delete.ExecuteScalarAsync(cancellationToken));
+        }
+
+        await SaveStateAsync(run, table, new ChangeMarker(ChangeStrategy.Full, null), null, fullRead: true, run.StateOf(table), cancellationToken);
+        return counters.ToCounts();
+    }
+
+    private static async Task<(int Inserted, int Updated)> UpsertReceivableDocumentsAsync(
+        RunState run,
+        IReadOnlyList<ReceivableDocumentRecord> records,
+        CancellationToken cancellationToken)
+    {
+        var cmd = Cmd(run.Connection, run.Tx, UpsertReceivableDocumentSql);
+        cmd.Parameters.AddWithValue("keys", records.Select(r => r.SourceKey).ToArray());
+        cmd.Parameters.AddWithValue("numbers", records.Select(r => r.DocNumber).ToArray());
+        cmd.Parameters.AddWithValue("pharmacies", records.Select(r => r.PharmacySourceKey).ToArray());
+        cmd.Parameters.AddWithValue("dates", records.Select(r => r.DocumentDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("jys", records.Select(r => r.JalaliYear.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("jms", records.Select(r => r.JalaliMonth.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("jds", records.Select(r => r.JalaliDay.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("amounts", records.Select(r => r.Amount?.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("cancelled", records.Select(r => r.Cancelled ? "true" : "false").ToArray());
+        cmd.Parameters.AddWithValue("synced_at", run.Request.StartedAt);
+        await using (cmd)
+        {
+            return await ReadCountsAsync(cmd, cancellationToken);
+        }
+    }
+
+    /// <summary>Receivable cheques: read in full with a key diff; a missing issue date keeps NULL date parts.</summary>
+    private async Task<SyncTableCounts> SyncReceivableChequesAsync(
+        RunState run,
+        string table,
+        ReceivableChequeSource source,
+        CancellationToken cancellationToken)
+    {
+        var counters = new TableCounters(table);
+        var mapper = run.SalesMapper!;
+
+        await foreach (var page in run.Pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, source.Columns, source.Key, source.Filters),
+                           cancellationToken))
+        {
+            var batch = new Dictionary<string, ReceivableChequeRecord>(StringComparer.Ordinal);
+            foreach (var row in page)
+            {
+                counters.Read++;
+                var keyText = PurchaseRowMapper.KeyOf(row, source.KeyColumns);
+                var mapped = mapper.MapReceivableCheque(row);
+                if (mapped.RejectReason is not null)
+                {
+                    counters.Reject(mapped.RejectReason, keyText);
+                    continue;
+                }
+
+                batch[mapped.Record!.SourceKey] = mapped.Record;
+            }
+
+            if (batch.Count == 0)
+            {
+                continue;
+            }
+
+            var (inserted, updated) = await UpsertReceivableChequesAsync(run, batch.Values.ToList(), cancellationToken);
+            counters.Inserted += inserted;
+            counters.Updated += updated;
+            await StageKeysAsync(run, StageReceivableChequeSql, batch.Keys.ToArray(), cancellationToken);
+        }
+
+        counters.EnsureWithinRejectLimit(run.Request.MaxRejectedRows);
+
+        await using (var delete = Cmd(run.Connection, run.Tx, DeleteUnseenReceivableChequesSql))
+        {
+            counters.Deleted = Convert.ToInt32(await delete.ExecuteScalarAsync(cancellationToken));
+        }
+
+        await SaveStateAsync(run, table, new ChangeMarker(ChangeStrategy.Full, null), null, fullRead: true, run.StateOf(table), cancellationToken);
+        return counters.ToCounts();
+    }
+
+    private static async Task<(int Inserted, int Updated)> UpsertReceivableChequesAsync(
+        RunState run,
+        IReadOnlyList<ReceivableChequeRecord> records,
+        CancellationToken cancellationToken)
+    {
+        var cmd = Cmd(run.Connection, run.Tx, UpsertReceivableChequeSql);
+        cmd.Parameters.AddWithValue("keys", records.Select(r => r.SourceKey).ToArray());
+        cmd.Parameters.AddWithValue("pharmacies", records.Select(r => r.PharmacySourceKey).ToArray());
+        cmd.Parameters.AddWithValue("issue_dates", records.Select(r => r.IssueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("jys", records.Select(r => r.JalaliYear?.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("jms", records.Select(r => r.JalaliMonth?.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("jds", records.Select(r => r.JalaliDay?.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("due_dates", records.Select(r => r.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("amounts", records.Select(r => r.Amount?.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("types", records.Select(r => r.InstrumentType).ToArray());
+        cmd.Parameters.AddWithValue("states", records.Select(r => r.State).ToArray());
+        cmd.Parameters.AddWithValue("cancelled", records.Select(r => r.Cancelled ? "true" : "false").ToArray());
+        cmd.Parameters.AddWithValue("synced_at", run.Request.StartedAt);
+        await using (cmd)
+        {
+            return await ReadCountsAsync(cmd, cancellationToken);
+        }
+    }
 
     private async Task<SyncTableCounts> SyncFinancialAsync(
         RunState run,
@@ -727,6 +1441,9 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
 
     private sealed record DocumentIds(long? Invoice, long? Return);
 
+    /// <summary>Synced sales document ids of one source key, by type (spec 010 line linking).</summary>
+    private sealed record SalesDocumentIds(long? Invoice, long? Return);
+
     // ---------------------------------------------------------------- shared SQL helpers
 
     private static async Task StageKeysAsync(RunState run, string sql, string[] keys, CancellationToken cancellationToken)
@@ -741,6 +1458,26 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         await using var cmd = Cmd(run.Connection, run.Tx, StageDocumentSql);
         cmd.Parameters.AddWithValue("types", keys.Select(_ => docType).ToArray());
         cmd.Parameters.AddWithValue("keys", keys);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task StageSalesDocumentsAsync(RunState run, string docType, string[] keys, CancellationToken cancellationToken)
+    {
+        await using var cmd = Cmd(run.Connection, run.Tx, StageSalesDocumentSql);
+        cmd.Parameters.AddWithValue("types", keys.Select(_ => docType).ToArray());
+        cmd.Parameters.AddWithValue("keys", keys);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task StageSalesLinesAsync(
+        RunState run,
+        IEnumerable<(long Document, string Key)> lines,
+        CancellationToken cancellationToken)
+    {
+        var list = lines.ToList();
+        await using var cmd = Cmd(run.Connection, run.Tx, StageSalesLineSql);
+        cmd.Parameters.AddWithValue("docs", list.Select(l => l.Document.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("keys", list.Select(l => l.Key).ToArray());
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -830,6 +1567,13 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
             await using var financial = Cmd(connection, tx, sql);
             await financial.ExecuteNonQueryAsync(cancellationToken);
         }
+
+        // Phase 8: sales documents, receivables and lines hold source keys; ids follow the final masters.
+        foreach (var sql in RelinkSalesSqls)
+        {
+            await using var sales = Cmd(connection, tx, sql);
+            await sales.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     private static readonly string[] RelinkFinancialSqls =
@@ -880,12 +1624,23 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
 
         public PurchaseMapping Mapping { get; } = mapping;
 
+        /// <summary>Release 2 mapping/mapper, set before the sales tables are synced (spec 010).</summary>
+        public SalesMapping? SalesMapping { get; set; }
+
+        public SalesRowMapper? SalesMapper { get; set; }
+
         public PurchaseRowMapper Mapper { get; } = mapper;
 
         public KeysetPager Pager { get; } = pager;
 
+        /// <summary>Source key -> synced sales document ids of this run's copy (line linking, spec 010).</summary>
+        public Dictionary<string, SalesDocumentIds>? SalesDocumentIndex { get; set; }
+
         /// <summary>Purchase lines removed by ON DELETE CASCADE when their header was deleted in this run.</summary>
         public int CascadedLineDeletes { get; set; }
+
+        /// <summary>Sales lines removed by ON DELETE CASCADE when their header was deleted in this run.</summary>
+        public int CascadedSalesLineDeletes { get; set; }
 
         public bool IsFullRun => Request.Mode == SyncRunMode.Full;
 
@@ -1070,6 +1825,12 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         CREATE TEMP TABLE stage_payable_cheque (source_key text PRIMARY KEY) ON COMMIT DROP;
         CREATE TEMP TABLE stage_vendor_payment (source_key text PRIMARY KEY) ON COMMIT DROP;
         CREATE TEMP TABLE stage_payment_allocation (source_key text PRIMARY KEY) ON COMMIT DROP;
+        CREATE TEMP TABLE stage_pharmacy (source_key text PRIMARY KEY) ON COMMIT DROP;
+        CREATE TEMP TABLE stage_sales_representative (source_key text PRIMARY KEY) ON COMMIT DROP;
+        CREATE TEMP TABLE stage_sales_document (doc_type text NOT NULL, source_key text NOT NULL, PRIMARY KEY (doc_type, source_key)) ON COMMIT DROP;
+        CREATE TEMP TABLE stage_sales_line (document_id bigint NOT NULL, source_key text NOT NULL, PRIMARY KEY (document_id, source_key)) ON COMMIT DROP;
+        CREATE TEMP TABLE stage_receivable_document (source_key text PRIMARY KEY) ON COMMIT DROP;
+        CREATE TEMP TABLE stage_receivable_cheque (source_key text PRIMARY KEY) ON COMMIT DROP;
         """;
 
     private const string StageVendorSql =
@@ -1096,6 +1857,292 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         "WITH gone AS (DELETE FROM mabna." + table + " t " +
         "WHERE NOT EXISTS (SELECT 1 FROM stage_" + table + " s WHERE s.source_key = t.source_key) " +
         "RETURNING 1) SELECT count(*) FROM gone";
+
+    // ---------------------------------------------------------------- sales SQL (Phase 8, spec 010)
+
+    private const string StagePharmacySql =
+        "INSERT INTO stage_pharmacy (source_key) SELECT k FROM unnest(@keys::text[]) AS x(k) ON CONFLICT DO NOTHING";
+
+    private const string StageRepresentativeSql =
+        "INSERT INTO stage_sales_representative (source_key) SELECT k FROM unnest(@keys::text[]) AS x(k) ON CONFLICT DO NOTHING";
+
+    private const string StageSalesDocumentSql =
+        "INSERT INTO stage_sales_document (doc_type, source_key) SELECT t, k FROM unnest(@types::text[], @keys::text[]) AS x(t, k) ON CONFLICT DO NOTHING";
+
+    private const string StageSalesLineSql =
+        "INSERT INTO stage_sales_line (document_id, source_key) SELECT d::bigint, k FROM unnest(@docs::text[], @keys::text[]) AS x(d, k) ON CONFLICT DO NOTHING";
+
+    private const string StageReceivableDocumentSql =
+        "INSERT INTO stage_receivable_document (source_key) SELECT k FROM unnest(@keys::text[]) AS x(k) ON CONFLICT DO NOTHING";
+
+    private const string StageReceivableChequeSql =
+        "INSERT INTO stage_receivable_cheque (source_key) SELECT k FROM unnest(@keys::text[]) AS x(k) ON CONFLICT DO NOTHING";
+
+    private const string UpsertPharmacySql = """
+        WITH up AS (
+            INSERT INTO mabna.pharmacy (source_key, name_fa, code, is_active_source, synced_at)
+            SELECT k, n, NULLIF(c, ''), NULLIF(a, '')::boolean, @synced_at
+            FROM unnest(@keys::text[], @names::text[], @codes::text[], @actives::text[]) AS x(k, n, c, a)
+            ON CONFLICT (source_key) DO UPDATE
+                SET name_fa = EXCLUDED.name_fa,
+                    code = EXCLUDED.code,
+                    is_active_source = EXCLUDED.is_active_source,
+                    synced_at = EXCLUDED.synced_at
+                WHERE (mabna.pharmacy.name_fa, mabna.pharmacy.code, mabna.pharmacy.is_active_source)
+                      IS DISTINCT FROM (EXCLUDED.name_fa, EXCLUDED.code, EXCLUDED.is_active_source)
+            RETURNING (xmax = 0) AS inserted
+        )
+        SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
+        """;
+
+    private const string UpsertRepresentativeSql = """
+        WITH up AS (
+            INSERT INTO mabna.sales_representative (source_key, name_fa, synced_at)
+            SELECT k, n, @synced_at
+            FROM unnest(@keys::text[], @names::text[]) AS x(k, n)
+            ON CONFLICT (source_key) DO UPDATE
+                SET name_fa = EXCLUDED.name_fa,
+                    synced_at = EXCLUDED.synced_at
+                WHERE mabna.sales_representative.name_fa IS DISTINCT FROM EXCLUDED.name_fa
+            RETURNING (xmax = 0) AS inserted
+        )
+        SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
+        """;
+
+    private const string DetachPharmacySalesDocumentsSql = """
+        UPDATE mabna.sales_document SET pharmacy_id = NULL
+        WHERE pharmacy_id IN (SELECT p.pharmacy_id FROM mabna.pharmacy p
+                              WHERE NOT EXISTS (SELECT 1 FROM stage_pharmacy s WHERE s.source_key = p.source_key))
+        """;
+
+    private const string DetachPharmacyReceivablesSql = """
+        UPDATE mabna.receivable_document SET pharmacy_id = NULL
+        WHERE pharmacy_id IN (SELECT p.pharmacy_id FROM mabna.pharmacy p
+                              WHERE NOT EXISTS (SELECT 1 FROM stage_pharmacy s WHERE s.source_key = p.source_key));
+        UPDATE mabna.receivable_cheque SET pharmacy_id = NULL
+        WHERE pharmacy_id IN (SELECT p.pharmacy_id FROM mabna.pharmacy p
+                              WHERE NOT EXISTS (SELECT 1 FROM stage_pharmacy s WHERE s.source_key = p.source_key))
+        """;
+
+    private const string DeleteUnseenPharmaciesSql = """
+        WITH gone AS (
+            DELETE FROM mabna.pharmacy p
+            WHERE NOT EXISTS (SELECT 1 FROM stage_pharmacy s WHERE s.source_key = p.source_key)
+            RETURNING 1)
+        SELECT count(*) FROM gone
+        """;
+
+    private const string DetachRepresentativeSalesDocumentsSql = """
+        UPDATE mabna.sales_document SET representative_id = NULL
+        WHERE representative_id IN (SELECT r.representative_id FROM mabna.sales_representative r
+                                    WHERE NOT EXISTS (SELECT 1 FROM stage_sales_representative s WHERE s.source_key = r.source_key))
+        """;
+
+    private const string DeleteUnseenRepresentativesSql = """
+        WITH gone AS (
+            DELETE FROM mabna.sales_representative r
+            WHERE NOT EXISTS (SELECT 1 FROM stage_sales_representative s WHERE s.source_key = r.source_key)
+            RETURNING 1)
+        SELECT count(*) FROM gone
+        """;
+
+    private const string UpsertSalesDocumentSql = """
+        WITH up AS (
+            INSERT INTO mabna.sales_document
+                (source_key, doc_type, doc_number, pharmacy_source_key, representative_source_key,
+                 doc_date, jalali_year, jalali_month, jalali_day, cancelled, doc_discount, synced_at)
+            SELECT k, t, n, ph, r, d::date, jy::smallint, jm::smallint, jd::smallint, c::boolean, dd::numeric, @synced_at
+            FROM unnest(@keys::text[], @types::text[], @numbers::text[], @pharmacies::text[], @representatives::text[],
+                        @dates::text[], @jys::text[], @jms::text[], @jds::text[], @cancelled::text[], @discounts::text[])
+                AS x(k, t, n, ph, r, d, jy, jm, jd, c, dd)
+            ON CONFLICT (doc_type, source_key) DO UPDATE
+                SET doc_number = EXCLUDED.doc_number,
+                    pharmacy_source_key = EXCLUDED.pharmacy_source_key,
+                    representative_source_key = EXCLUDED.representative_source_key,
+                    doc_date = EXCLUDED.doc_date,
+                    jalali_year = EXCLUDED.jalali_year,
+                    jalali_month = EXCLUDED.jalali_month,
+                    jalali_day = EXCLUDED.jalali_day,
+                    cancelled = EXCLUDED.cancelled,
+                    doc_discount = EXCLUDED.doc_discount,
+                    synced_at = EXCLUDED.synced_at
+                WHERE (mabna.sales_document.doc_number, mabna.sales_document.pharmacy_source_key,
+                       mabna.sales_document.representative_source_key, mabna.sales_document.doc_date,
+                       mabna.sales_document.jalali_year, mabna.sales_document.jalali_month,
+                       mabna.sales_document.jalali_day, mabna.sales_document.cancelled,
+                       mabna.sales_document.doc_discount)
+                      IS DISTINCT FROM
+                      (EXCLUDED.doc_number, EXCLUDED.pharmacy_source_key, EXCLUDED.representative_source_key,
+                       EXCLUDED.doc_date, EXCLUDED.jalali_year, EXCLUDED.jalali_month, EXCLUDED.jalali_day,
+                       EXCLUDED.cancelled, EXCLUDED.doc_discount)
+            RETURNING (xmax = 0) AS inserted
+        )
+        SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
+        """;
+
+    private const string DeleteUnseenSalesDocumentsSql = """
+        WITH gone AS (
+            DELETE FROM mabna.sales_document p
+            WHERE p.doc_type = @doc_type
+              AND NOT EXISTS (SELECT 1 FROM stage_sales_document s WHERE s.doc_type = p.doc_type AND s.source_key = p.source_key)
+            RETURNING p.document_id)
+        SELECT (SELECT count(*) FROM gone),
+               (SELECT count(*) FROM mabna.sales_line l WHERE l.document_id IN (SELECT g.document_id FROM gone g))
+        """;
+
+    private const string DeleteRejectedSalesDocumentsSql = """
+        WITH gone AS (
+            DELETE FROM mabna.sales_document p
+            WHERE p.doc_type = @doc_type
+              AND p.source_key = ANY(@keys::text[])
+            RETURNING p.document_id)
+        SELECT (SELECT count(*) FROM gone),
+               (SELECT count(*) FROM mabna.sales_line l WHERE l.document_id IN (SELECT g.document_id FROM gone g))
+        """;
+
+    private const string UpsertSalesLineSql = """
+        WITH up AS (
+            INSERT INTO mabna.sales_line
+                (document_id, source_key, product_source_key, quantity, gross_amount, line_discount, vat_amount)
+            SELECT d::bigint, k, pk, q::numeric, g::numeric, ld::numeric, v::numeric
+            FROM unnest(@docs::text[], @keys::text[], @products::text[], @quantities::text[], @grosses::text[],
+                        @discounts::text[], @vats::text[])
+                AS x(d, k, pk, q, g, ld, v)
+            ON CONFLICT (document_id, source_key) DO UPDATE
+                SET product_source_key = EXCLUDED.product_source_key,
+                    quantity = EXCLUDED.quantity,
+                    gross_amount = EXCLUDED.gross_amount,
+                    line_discount = EXCLUDED.line_discount,
+                    vat_amount = EXCLUDED.vat_amount
+                WHERE (mabna.sales_line.product_source_key, mabna.sales_line.quantity,
+                       mabna.sales_line.gross_amount, mabna.sales_line.line_discount, mabna.sales_line.vat_amount)
+                      IS DISTINCT FROM
+                      (EXCLUDED.product_source_key, EXCLUDED.quantity, EXCLUDED.gross_amount,
+                       EXCLUDED.line_discount, EXCLUDED.vat_amount)
+            RETURNING (xmax = 0) AS inserted
+        )
+        SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
+        """;
+
+    private const string DeleteUnseenSalesLinesSql = """
+        WITH gone AS (
+            DELETE FROM mabna.sales_line l
+            WHERE NOT EXISTS (SELECT 1 FROM stage_sales_line s WHERE s.document_id = l.document_id AND s.source_key = l.source_key)
+            RETURNING 1)
+        SELECT count(*) FROM gone
+        """;
+
+    private const string DeleteRejectedSalesLinesSql = """
+        WITH gone AS (
+            DELETE FROM mabna.sales_line l
+            WHERE l.source_key = ANY(@keys::text[])
+              AND l.document_id IN (SELECT d.document_id FROM mabna.sales_document d
+                                    WHERE d.source_key = ANY(@docKeys::text[]))
+            RETURNING 1)
+        SELECT count(*) FROM gone
+        """;
+
+    private const string UpsertReceivableDocumentSql = """
+        WITH up AS (
+            INSERT INTO mabna.receivable_document
+                (source_key, doc_number, pharmacy_source_key, doc_date, jalali_year, jalali_month, jalali_day,
+                 amount, cancelled, synced_at)
+            SELECT k, n, ph, d::date, jy::smallint, jm::smallint, jd::smallint, a::numeric, c::boolean, @synced_at
+            FROM unnest(@keys::text[], @numbers::text[], @pharmacies::text[], @dates::text[],
+                        @jys::text[], @jms::text[], @jds::text[], @amounts::text[], @cancelled::text[])
+                AS x(k, n, ph, d, jy, jm, jd, a, c)
+            ON CONFLICT (source_key) DO UPDATE
+                SET doc_number = EXCLUDED.doc_number,
+                    pharmacy_source_key = EXCLUDED.pharmacy_source_key,
+                    doc_date = EXCLUDED.doc_date,
+                    jalali_year = EXCLUDED.jalali_year,
+                    jalali_month = EXCLUDED.jalali_month,
+                    jalali_day = EXCLUDED.jalali_day,
+                    amount = EXCLUDED.amount,
+                    cancelled = EXCLUDED.cancelled,
+                    synced_at = EXCLUDED.synced_at
+                WHERE (mabna.receivable_document.doc_number, mabna.receivable_document.pharmacy_source_key,
+                       mabna.receivable_document.doc_date, mabna.receivable_document.jalali_year,
+                       mabna.receivable_document.jalali_month, mabna.receivable_document.jalali_day,
+                       mabna.receivable_document.amount, mabna.receivable_document.cancelled)
+                      IS DISTINCT FROM
+                      (EXCLUDED.doc_number, EXCLUDED.pharmacy_source_key, EXCLUDED.doc_date, EXCLUDED.jalali_year,
+                       EXCLUDED.jalali_month, EXCLUDED.jalali_day, EXCLUDED.amount, EXCLUDED.cancelled)
+            RETURNING (xmax = 0) AS inserted
+        )
+        SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
+        """;
+
+    private const string DeleteUnseenReceivableDocumentsSql = """
+        WITH gone AS (
+            DELETE FROM mabna.receivable_document t
+            WHERE NOT EXISTS (SELECT 1 FROM stage_receivable_document s WHERE s.source_key = t.source_key)
+            RETURNING 1)
+        SELECT count(*) FROM gone
+        """;
+
+    private const string UpsertReceivableChequeSql = """
+        WITH up AS (
+            INSERT INTO mabna.receivable_cheque
+                (source_key, pharmacy_source_key, issue_date, jalali_year, jalali_month, jalali_day,
+                 due_date, amount, instrument_type, state, cancelled, synced_at)
+            SELECT k, ph, i::date, jy::smallint, jm::smallint, jd::smallint, du::date, a::numeric, it, st, c::boolean, @synced_at
+            FROM unnest(@keys::text[], @pharmacies::text[], @issue_dates::text[], @jys::text[], @jms::text[], @jds::text[],
+                        @due_dates::text[], @amounts::text[], @types::text[], @states::text[], @cancelled::text[])
+                AS x(k, ph, i, jy, jm, jd, du, a, it, st, c)
+            ON CONFLICT (source_key) DO UPDATE
+                SET pharmacy_source_key = EXCLUDED.pharmacy_source_key,
+                    issue_date = EXCLUDED.issue_date,
+                    jalali_year = EXCLUDED.jalali_year,
+                    jalali_month = EXCLUDED.jalali_month,
+                    jalali_day = EXCLUDED.jalali_day,
+                    due_date = EXCLUDED.due_date,
+                    amount = EXCLUDED.amount,
+                    instrument_type = EXCLUDED.instrument_type,
+                    state = EXCLUDED.state,
+                    cancelled = EXCLUDED.cancelled,
+                    synced_at = EXCLUDED.synced_at
+                WHERE (mabna.receivable_cheque.pharmacy_source_key, mabna.receivable_cheque.issue_date,
+                       mabna.receivable_cheque.jalali_year, mabna.receivable_cheque.jalali_month,
+                       mabna.receivable_cheque.jalali_day, mabna.receivable_cheque.due_date,
+                       mabna.receivable_cheque.amount, mabna.receivable_cheque.instrument_type,
+                       mabna.receivable_cheque.state, mabna.receivable_cheque.cancelled)
+                      IS DISTINCT FROM
+                      (EXCLUDED.pharmacy_source_key, EXCLUDED.issue_date, EXCLUDED.jalali_year,
+                       EXCLUDED.jalali_month, EXCLUDED.jalali_day, EXCLUDED.due_date, EXCLUDED.amount,
+                       EXCLUDED.instrument_type, EXCLUDED.state, EXCLUDED.cancelled)
+            RETURNING (xmax = 0) AS inserted
+        )
+        SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
+        """;
+
+    private const string DeleteUnseenReceivableChequesSql = """
+        WITH gone AS (
+            DELETE FROM mabna.receivable_cheque t
+            WHERE NOT EXISTS (SELECT 1 FROM stage_receivable_cheque s WHERE s.source_key = t.source_key)
+            RETURNING 1)
+        SELECT count(*) FROM gone
+        """;
+
+    /// <summary>Sales/receivable rows keep their source keys; surrogate ids follow the final masters.</summary>
+    private static readonly string[] RelinkSalesSqls =
+    [
+        "UPDATE mabna.sales_document d " +
+        "SET pharmacy_id = (SELECT p.pharmacy_id FROM mabna.pharmacy p WHERE p.source_key = d.pharmacy_source_key) " +
+        "WHERE d.pharmacy_id IS DISTINCT FROM (SELECT p.pharmacy_id FROM mabna.pharmacy p WHERE p.source_key = d.pharmacy_source_key)",
+        "UPDATE mabna.sales_document d " +
+        "SET representative_id = (SELECT r.representative_id FROM mabna.sales_representative r WHERE r.source_key = d.representative_source_key) " +
+        "WHERE d.representative_id IS DISTINCT FROM (SELECT r.representative_id FROM mabna.sales_representative r WHERE r.source_key = d.representative_source_key)",
+        "UPDATE mabna.receivable_document rd " +
+        "SET pharmacy_id = (SELECT p.pharmacy_id FROM mabna.pharmacy p WHERE p.source_key = rd.pharmacy_source_key) " +
+        "WHERE rd.pharmacy_id IS DISTINCT FROM (SELECT p.pharmacy_id FROM mabna.pharmacy p WHERE p.source_key = rd.pharmacy_source_key)",
+        "UPDATE mabna.receivable_cheque c " +
+        "SET pharmacy_id = (SELECT p.pharmacy_id FROM mabna.pharmacy p WHERE p.source_key = c.pharmacy_source_key) " +
+        "WHERE c.pharmacy_id IS DISTINCT FROM (SELECT p.pharmacy_id FROM mabna.pharmacy p WHERE p.source_key = c.pharmacy_source_key)",
+        "UPDATE mabna.sales_line l " +
+        "SET product_id = (SELECT pr.product_id FROM mabna.product pr WHERE pr.source_key = l.product_source_key) " +
+        "WHERE l.product_id IS DISTINCT FROM (SELECT pr.product_id FROM mabna.product pr WHERE pr.source_key = l.product_source_key)",
+    ];
 
     /// <summary>Upsert of a financial table by source_key; changed rows are updated, unchanged rows keep their copy.</summary>
     private static string UpsertFinancialSql(string table) => table switch
@@ -1303,6 +2350,18 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
 
     private const string DetachProductSql = """
         UPDATE mabna.purchase_line SET product_id = NULL
+        WHERE product_id IN (SELECT p.product_id FROM mabna.product p
+                             WHERE NOT EXISTS (SELECT 1 FROM stage_product s WHERE s.source_key = p.source_key))
+        """;
+
+    /// <summary>
+    /// Phase 8 (pr-review C1): the sales_line twin of <see cref="DetachProductSql"/> — the same
+    /// absent-from-stage_product product set, so the product delete below cannot fail on
+    /// sales_line_product_id_fkey. Detached lines keep product_source_key and are re-linked by
+    /// RelinkAsync (or count under «نامشخص», sales-line-unknown-product) on the same run.
+    /// </summary>
+    private const string DetachSalesLineProductSql = """
+        UPDATE mabna.sales_line SET product_id = NULL
         WHERE product_id IN (SELECT p.product_id FROM mabna.product p
                              WHERE NOT EXISTS (SELECT 1 FROM stage_product s WHERE s.source_key = p.source_key))
         """;

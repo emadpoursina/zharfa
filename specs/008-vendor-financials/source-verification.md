@@ -75,7 +75,10 @@ copied into the table below** — never `system`, `source` or `difference`, and 
 
 ## On-site pass/fail
 
-Leave blank until the on-site run (moved from Phase 7 to the Release 2 Phase 8 visit). Only pass/fail may be copied here — never real amounts.
+Leave blank until the on-site run (moved from Phase 7 to the Release 2 Phase 8 visit; see
+`specs/002-mabna-accounting-connector/onsite-checklist.md` §7.8 and the gitignored visit runbook
+`scratch/onsite-2026-12/visit-runbook.md`, which covers §7.7, §7.8, this one-month vendor-balance
+reconcile and the §7.9 sales verification in one visit). Only pass/fail may be copied here — never real amounts.
 
 | Check | Result | Date (Jalali) |
 |---|---|---|

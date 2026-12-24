@@ -17,7 +17,9 @@ authorization check and every KPI calculation lives here, never in the frontend.
 | `Ai/` | Purchasing AI tools (PurchasingAnalystTools), Local Ollama provider (OllamaAiProvider), cloud provider (CloudAiProvider), active resolver (ActiveAiProvider), settings (AiProviderSettings), and in-flight gate (AiQuestionGate) |
 | `SavedReports/` | Saved reports entity, service and naming rules (SavedReportService, SavedReportName) |
 
-Schema lives in `db/migrations` (Phase 1 adds `0005_purchasing_sync.sql` and `0006_purchasing_kpis.sql`; Phase 2 adds `0007_purchasing_reports.sql`; Phase 3 adds `0008_permissions_audit_quality.sql`; Phase 4 adds `0009_local_ai_purchasing.sql`; Phase 5 adds `0010_ai_reports_export.sql`).
+Schema lives in `db/migrations` (Phase 1 adds `0005_purchasing_sync.sql` and `0006_purchasing_kpis.sql`; Phase 2 adds `0007_purchasing_reports.sql`; Phase 3 adds `0008_permissions_audit_quality.sql`; Phase 4 adds `0009_local_ai_purchasing.sql`; Phase 5 adds `0010_ai_reports_export.sql`; Release 2 Phase 8 adds `0012_real_sales_sync.sql` and `0013_sales_kpis.sql`).
+
+Phase 8 (spec 010) adds the sales/receivables sync tables and their mapping (`Mabna/Sync/SalesMapping.cs`, `SalesRowMapper.cs`), the single-definition sales functions, the Overview sales section (`Purchasing/SalesOverviewService.cs`, composed into `GET /api/overview/purchasing`), `reconcile sales` with strict unavailable handling (an unavailable metric blocks sign-off and exits non-zero, unlike the Release 1 commands), and the four sales/receivables data-quality rules. Every sales figure follows `docs/metrics/sales.md`; unverified map items read «داده در دسترس نیست», and a production configuration pointing at the committed `Sim*` example objects is refused.
 Demo seeds live in `db/seed` and apply in demo mode only.
 
 ## Configuration (secrets stay out of the repo)
@@ -29,9 +31,14 @@ double-underscore notation. Secrets come from the server environment or Docker s
 export Zharfa__DataMode="demo"                  # required: production | demo; the API refuses to start otherwise
 export ConnectionStrings__Zharfa="Host=localhost;Port=5432;Database=zharfa;Username=zharfa;Password=..."
 export ConnectionStrings__Mabna="..."           # read-only Mabna login; blank = connector and sync disabled
-export MabnaSync__SourceMapFile="/path/to/purchase-source-map.json"   # gitignored; blank = sync disabled
+export MabnaSync__SourceMapFile="/path/to/source-map.json"   # gitignored; blank = sync disabled (demo/dev:
+                                                              #  the merged simulator map per
+                                                              #  deploy/mabna-sim/README.md §3)
 export MabnaSource__AllowlistFile="/path/to/allowlist.txt"           # gitignored
 export Purchasing__DiscountBasis="line"         # line | lineAndDocument; production must match the verified map
+export Sales__DiscountBasis=""                   # optional (Phase 8): line | lineAndDocument; blank follows the map's
+                                                 # salesDiscountBasis (never the purchasing basis); a production value
+                                                 # that differs from the verified map item refuses startup
 export Sync__NightlyTime="02:00" Sync__TimeZone="Asia/Tehran" Sync__WeeklyFullLoadDay="Friday"
 export LocalAi__Name="ollama" LocalAi__Endpoint="http://localhost:11434/v1" LocalAi__Model="qwen2:7b" # winner among pinned candidates (qwen2:7b, qwen2.5:7b, llama3.1:8b)
 export AiProvider__ApiKey="..."                 # server env / Docker secrets only
@@ -57,6 +64,7 @@ The same binary runs the purchasing reconciliation without starting the web host
 
 ```bash
 dotnet run --project backend/Zharfa.Api -- reconcile purchasing --month 1405-08 [--vendor <key> | --product <key>] [--basis line|lineAndDocument] [--show-amounts]
+dotnet run --project backend/Zharfa.Api -- reconcile sales --month 1405-08 [--pharmacy <key> | --product <key>] [--basis line|lineAndDocument] [--show-amounts]   # Phase 8
 ```
 
 It needs a succeeded sync, the Mabna settings above and `Zharfa__DataMode`. It prints one JSON line on

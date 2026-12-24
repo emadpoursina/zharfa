@@ -60,6 +60,15 @@ public class DataQualityNoticeTests
         foreach (var key in ReportKeys.All)
         {
             var types = DataQualityCatalog.TypesFor(key);
+
+            // Phase 8 (spec 010, T048): the Overview sales section and the receivables placeholder map
+            // to their own four issue types instead (the missing-values rules are purchasing-side).
+            if (key is ReportKeys.OverviewSales or ReportKeys.Receivables)
+            {
+                Assert.NotEmpty(types);
+                continue;
+            }
+
             Assert.Contains(DataQualityCatalog.MissingValues, types);
         }
     }

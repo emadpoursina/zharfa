@@ -1,0 +1,272 @@
+{
+  "version": 1,
+  "verifiedOn": "1405-10-01",
+  "salesDiscountBasis": {
+    "value": "lineAndDocument",
+    "status": "candidate"
+  },
+  "productMaster": {
+    "shared": true,
+    "status": "candidate"
+  },
+  "entities": {
+    "pharmacy": {
+      "object": "dbo.SimPharmacy",
+      "kind": "table",
+      "hostFiltered": false,
+      "status": "candidate",
+      "key": {
+        "column": "SimPharmacyId",
+        "status": "candidate"
+      },
+      "name": {
+        "column": "SimPharmacyName",
+        "status": "candidate"
+      },
+      "code": {
+        "column": "SimPharmacyCode",
+        "status": "candidate"
+      },
+      "active": {
+        "column": null,
+        "status": "unknown"
+      },
+      "change": {
+        "strategy": "full"
+      }
+    },
+    "salesRepresentative": {
+      "object": "dbo.SimRepresentative",
+      "kind": "table",
+      "hostFiltered": false,
+      "status": "candidate",
+      "key": {
+        "column": "SimRepId",
+        "status": "candidate"
+      },
+      "name": {
+        "column": "SimRepName",
+        "status": "candidate"
+      },
+      "change": {
+        "strategy": "full"
+      }
+    },
+    "salesInvoice": {
+      "object": "dbo.SimSalesDoc",
+      "kind": "table",
+      "hostFiltered": false,
+      "status": "candidate",
+      "filter": [
+        {
+          "column": "SimDocKind",
+          "op": "Eq",
+          "value": 21,
+          "status": "candidate"
+        }
+      ],
+      "key": {
+        "column": "SimDocId",
+        "status": "candidate"
+      },
+      "number": {
+        "column": "SimDocNo",
+        "status": "candidate"
+      },
+      "pharmacyKey": {
+        "column": "SimPharmacyId",
+        "status": "candidate"
+      },
+      "representativeKey": {
+        "column": "SimRepId",
+        "status": "candidate"
+      },
+      "date": {
+        "column": "SimDocDate",
+        "format": "jalaliInt",
+        "status": "candidate"
+      },
+      "docDiscount": {
+        "column": "SimDocDisc",
+        "status": "candidate"
+      },
+      "cancelled": {
+        "rule": "none",
+        "status": "candidate"
+      },
+      "change": {
+        "strategy": "rowversion",
+        "column": "SimRowVer"
+      }
+    },
+    "salesReturn": {
+      "object": "dbo.SimSalesDoc",
+      "kind": "table",
+      "hostFiltered": false,
+      "status": "candidate",
+      "filter": [
+        {
+          "column": "SimDocKind",
+          "op": "Eq",
+          "value": 22,
+          "status": "candidate"
+        }
+      ],
+      "key": {
+        "column": "SimDocId",
+        "status": "candidate"
+      },
+      "number": {
+        "column": "SimDocNo",
+        "status": "candidate"
+      },
+      "pharmacyKey": {
+        "column": "SimPharmacyId",
+        "status": "candidate"
+      },
+      "representativeKey": {
+        "column": "SimRepId",
+        "status": "candidate"
+      },
+      "date": {
+        "column": "SimDocDate",
+        "format": "jalaliInt",
+        "status": "candidate"
+      },
+      "docDiscount": {
+        "column": "SimDocDisc",
+        "status": "candidate"
+      },
+      "cancelled": {
+        "rule": "none",
+        "status": "candidate"
+      },
+      "change": {
+        "strategy": "rowversion",
+        "column": "SimRowVer"
+      }
+    },
+    "salesLine": {
+      "object": "dbo.SimSalesItem",
+      "kind": "table",
+      "hostFiltered": false,
+      "status": "candidate",
+      "key": {
+        "column": "SimItemId",
+        "status": "candidate"
+      },
+      "documentKey": {
+        "column": "SimDocId",
+        "status": "candidate"
+      },
+      "productKey": {
+        "column": "SimProductId",
+        "status": "candidate"
+      },
+      "quantity": {
+        "column": "SimQty",
+        "status": "candidate"
+      },
+      "grossAmount": {
+        "column": "SimLineAmount",
+        "amountSign": "abs",
+        "status": "candidate"
+      },
+      "lineDiscount": {
+        "column": "SimDisc",
+        "status": "candidate"
+      },
+      "vat": {
+        "column": "SimVat",
+        "status": "candidate"
+      },
+      "change": {
+        "strategy": "idWatermark",
+        "column": "SimItemId"
+      }
+    },
+    "receivableDocument": {
+      "object": "dbo.SimReceivableDoc",
+      "kind": "table",
+      "hostFiltered": false,
+      "status": "candidate",
+      "key": {
+        "column": "SimRecDocId",
+        "status": "candidate"
+      },
+      "number": {
+        "column": "SimRecDocNo",
+        "status": "candidate"
+      },
+      "pharmacyKey": {
+        "column": "SimPharmacyId",
+        "status": "candidate"
+      },
+      "date": {
+        "column": "SimRecDate",
+        "format": "jalaliText",
+        "status": "candidate"
+      },
+      "amount": {
+        "column": "SimRecAmount",
+        "amountSign": "asIs",
+        "status": "candidate"
+      },
+      "cancelled": {
+        "rule": "column",
+        "column": "SimIsCancelled",
+        "value": 1,
+        "status": "candidate"
+      },
+      "change": {
+        "strategy": "full"
+      }
+    },
+    "receivableCheque": {
+      "object": "dbo.SimReceivableCheque",
+      "kind": "table",
+      "hostFiltered": false,
+      "status": "candidate",
+      "key": {
+        "column": "SimChequeId",
+        "status": "candidate"
+      },
+      "pharmacyKey": {
+        "column": "SimPharmacyId",
+        "status": "candidate"
+      },
+      "date": {
+        "column": "SimChequeDate",
+        "format": "jalaliText",
+        "status": "candidate"
+      },
+      "dueDate": {
+        "column": "SimDueDate",
+        "format": "jalaliText",
+        "status": "unknown"
+      },
+      "amount": {
+        "column": "SimChequeAmount",
+        "amountSign": "abs",
+        "status": "candidate"
+      },
+      "instrumentType": {
+        "column": "SimChequeType",
+        "status": "candidate"
+      },
+      "state": {
+        "column": "SimChequeState",
+        "status": "candidate"
+      },
+      "cancelled": {
+        "rule": "column",
+        "column": "SimIsCancelled",
+        "value": 1,
+        "status": "candidate"
+      },
+      "change": {
+        "strategy": "full"
+      }
+    }
+  }
+}

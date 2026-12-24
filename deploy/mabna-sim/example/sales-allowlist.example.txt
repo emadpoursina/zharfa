@@ -1,0 +1,9 @@
+# Example allowlist for the sales simulator / unit tests (Phase 8, spec 010).
+# Made-up Sim* object names only; the production live allowlist gains a Release 2
+# object only after the on-site source map marks it confirmed/corrected.
+dbo.SimPharmacy
+dbo.SimRepresentative
+dbo.SimSalesDoc
+dbo.SimSalesItem
+dbo.SimReceivableDoc
+dbo.SimReceivableCheque

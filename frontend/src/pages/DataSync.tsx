@@ -46,6 +46,14 @@ const TABLE_LABELS: Record<string, string> = {
   purchase_invoice: 'فاکتورهای خرید',
   purchase_return: 'برگشت از خرید',
   purchase_line: 'ردیف‌های خرید',
+  // Release 2 (Phase 8, spec 010): sales and receivables tables.
+  pharmacy: 'داروخانه‌ها',
+  sales_representative: 'نمایندگان فروش',
+  sales_invoice: 'فاکتورهای فروش',
+  sales_return: 'برگشت از فروش',
+  sales_line: 'ردیف‌های فروش',
+  receivable_document: 'اسناد دریافتنی',
+  receivable_cheque: 'چک‌های دریافتنی',
 };
 
 function messageOf(error: unknown): string {
@@ -220,6 +228,17 @@ export function DataSync() {
             <ul className="list-disc pr-5 space-y-1">
               {source.mapProblems.map((problem) => (
                 <li key={problem}>{problem}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {source && (source.mapWarnings?.length ?? 0) > 0 && (
+          <div role="note" className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2">
+            <p className="font-medium">برخی جدول‌های فروش در این نصب خوانده نمی‌شوند:</p>
+            <ul className="list-disc pr-5 space-y-1">
+              {(source.mapWarnings ?? []).map((warning) => (
+                <li key={warning}>{warning}</li>
               ))}
             </ul>
           </div>

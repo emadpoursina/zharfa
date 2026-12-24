@@ -22,6 +22,35 @@ Demo installs run on synthetic demonstration data, labeled as such.
 Production installs read real Mabna data through a read-only sync and never
 write to Mabna; development uses the offline simulator in `deploy/mabna-sim/`.
 
+## Release 2, Phase 8: Real Sales Data
+
+- **Sales sync (F34):** the same safe, read-only sync now also copies the seven Release 2 source items —
+  sales invoices, sales returns, sales lines, pharmacies (customers), sales representatives, receivable
+  documents and receivable cheques — into the reporting copy. The Data sync page shows per-table row
+  counts for all of them; a failed run keeps every previously synced table. Until the on-site visit
+  confirms each item, every sales figure that needs it reads «داده در دسترس نیست» (production never
+  uses a `candidate`/`unknown` item).
+- **Overview (F19 AC1):** next to the unchanged purchasing figures, the Manager sees net sales, the
+  comparison with the previous Jalali month, a 12-month sales trend, active pharmacies and the top 5
+  pharmacies and products by net sales, with the last-sync time and per-figure availability notes.
+- **One definition (F35):** [`docs/metrics/sales.md`](docs/metrics/sales.md) — net sales = invoices −
+  returns, net of line and document discounts, excluding VAT, by document date; gross, returns,
+  discounts and VAT are separate figures and net sales may be negative. The pre-discount amount is
+  derived (gross + discounts), never a stored field, and nothing is labelled profit or margin.
+- **Reconciliation:** `reconcile sales --month YYYY-MM [--pharmacy <key> | --product <key>]
+  [--basis line|lineAndDocument] [--show-amounts]` compares the system's totals with the same query
+  on the source data, metric by metric. A mismatch blocks sign-off — and for sales an unavailable
+  metric blocks it too. `Sales__DiscountBasis` (optional) defaults to the map's sales basis.
+- **Data quality:** four stable Release 2 issue types (sales line without a known product; sales
+  document without a known pharmacy, covering its lines; receivable document/cheque without a known
+  pharmacy), cancelled rows excluded, beside the unchanged seven purchasing types.
+- **Candidate mapping and the visit:** the off-site candidate map is prepared from the 2026-11 schema
+  capture and lives gitignored under `deploy/mabna-config/`; the committed `Sim*` example map/allowlist
+  (`deploy/mabna-sim/example/`) feeds the simulator/demo install only, and a production configuration
+  pointing at it is refused. Checklist §7.9 and the visit runbook cover the on-site verification of all
+  seven items plus the Release 1 leftovers (§7.7, §7.8, one-month vendor-balance reconcile); the
+  on-site exit criteria stay unticked until that visit.
+
 ## Release 1, Phase 1: Real Purchase Data
 
 - **Data mode:** every install runs in exactly one mode, set by `ZHARFA_DATA_MODE`

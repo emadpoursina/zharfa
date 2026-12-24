@@ -100,6 +100,9 @@ public static class ReconciliationComparator
 /// <summary>
 /// The result of one reconciliation run: the printed line, the exit code and the sign-off decision.
 /// An error (no sync, map invalid, source unreachable) has no results and an <see cref="ErrorReason"/>.
+/// <paramref name="StrictUnavailable"/> is the Phase 8 opt-in for sales (research R11): an unavailable
+/// metric blocks sign-off, keeps the run outcome <see cref="ReconcileOutcome.Unavailable"/> and exits 1.
+/// The default (off) keeps the Release 1 behavior: an unavailable metric does not fail the run.
 /// </summary>
 public sealed record ReconciliationReport(
     string? Month,
@@ -108,14 +111,18 @@ public sealed record ReconciliationReport(
     string? Basis,
     string? DataMode,
     IReadOnlyList<MetricComparison> Results,
-    string? ErrorReason = null)
+    string? ErrorReason = null,
+    bool StrictUnavailable = false)
 {
+    /// <summary>Outcome precedence: error &gt; mismatch &gt; unavailable (strict) &gt; pass.</summary>
     public string Outcome =>
         ErrorReason is not null || Results.Any(r => r.Outcome == ReconcileOutcome.Error)
             ? ReconcileOutcome.Error
             : Results.Any(r => r.Outcome == ReconcileOutcome.Mismatch)
                 ? ReconcileOutcome.Mismatch
-                : ReconcileOutcome.Pass;
+                : StrictUnavailable && Results.Any(r => r.Outcome == ReconcileOutcome.Unavailable)
+                    ? ReconcileOutcome.Unavailable
+                    : ReconcileOutcome.Pass;
 
     public bool SignOffBlocked => Outcome != ReconcileOutcome.Pass;
 
@@ -123,6 +130,8 @@ public sealed record ReconciliationReport(
     {
         ReconcileOutcome.Pass => 0,
         ReconcileOutcome.Mismatch => 1,
+        // Strict sales handling: an unavailable metric blocks sign-off and exits non-zero.
+        ReconcileOutcome.Unavailable => 1,
         _ => 2,
     };
 

@@ -32,6 +32,12 @@ public static class DataQualityCatalog
     public const string LineNetMismatch = "line-net-mismatch";
     public const string DocumentTotalMismatch = "document-total-mismatch";
 
+    // Phase 8 (spec 010, data-model.md §6): the four stable Release 2 issue types.
+    public const string SalesLineUnknownProduct = "sales-line-unknown-product";
+    public const string SalesDocumentUnknownPharmacy = "sales-document-unknown-pharmacy";
+    public const string ReceivableDocumentUnknownPharmacy = "receivable-document-unknown-pharmacy";
+    public const string ReceivableChequeUnknownPharmacy = "receivable-cheque-unknown-pharmacy";
+
     /// <summary>S-DQ-NET: reason of the line-net-mismatch sub-check (contracts/api.md §9).</summary>
     public const string NetReason = "ستون مبلغ خالص ردیف در نقشهٔ منبع تأیید نشده است.";
     /// <summary>S-DQ-TOTAL: reason of the document-total-mismatch sub-check.</summary>
@@ -154,6 +160,38 @@ public static class DataQualityCatalog
                 (DocumentTotalMismatch, TotalReason),
             ],
             null),
+
+        // Phase 8 (spec 010, US6, data-model.md §6): the sales and receivables rules. The sales types
+        // affect the Overview sales section (overview-sales); the receivable types affect the defined
+        // receivables placeholder — later sales report keys are added when those reports exist.
+        new IssueTypeInfo(
+            SalesLineUnknownProduct,
+            "ردیف فروش بدون کالا",
+            "ردیف سند فروشِ لغونشده که کالای آن در فهرست کالاها نیست یا ثبت نشده است.",
+            [ReportKeys.OverviewSales],
+            [],
+            null),
+        new IssueTypeInfo(
+            SalesDocumentUnknownPharmacy,
+            "سند فروش بدون داروخانه",
+            "سند فروشِ لغونشده که داروخانهٔ آن در فهرست داروخانه‌ها نیست یا ثبت نشده است (ردیف‌هایش با همین یک مورد پوشش داده می‌شوند).",
+            [ReportKeys.OverviewSales],
+            [],
+            null),
+        new IssueTypeInfo(
+            ReceivableDocumentUnknownPharmacy,
+            "سند دریافتنی بدون داروخانه",
+            "سند دریافتنیِ لغونشده که داروخانهٔ آن در فهرست داروخانه‌ها نیست یا ثبت نشده است. نمای کلی فروش از دریافتنی‌ها نمی‌خواند.",
+            [ReportKeys.Receivables],
+            [],
+            null),
+        new IssueTypeInfo(
+            ReceivableChequeUnknownPharmacy,
+            "چک دریافتنی بدون داروخانه",
+            "چک دریافتنیِ لغونشده که داروخانهٔ آن در فهرست داروخانه‌ها نیست یا ثبت نشده است.",
+            [ReportKeys.Receivables],
+            [],
+            null),
     ];
 
     private static readonly IReadOnlyDictionary<string, string> FieldLabels = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -169,6 +207,7 @@ public static class DataQualityCatalog
         ["category"] = "گروه کالا",
         ["name"] = "نام کالا",
         ["amount"] = "مبلغ",
+        ["pharmacy"] = "داروخانه",
     };
 
     /// <summary>Persian label of a field code (data-model §3.3). An unknown code is returned as it is.</summary>

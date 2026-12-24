@@ -6,12 +6,13 @@ Writes two T-SQL scripts into the gitignored output folder (default generated/dq
   dq-revert.sql  removes every seeded row and drops the bookkeeping table
 
 Usage:
-  python3 deploy/mabna-sim/dq_bad_records.py --map deploy/mabna-sim/generated/purchase-source-map.json \\
+  python3 deploy/mabna-sim/dq_bad_records.py --map deploy/mabna-sim/generated/source-map.json \\
       --date 1405/07/15 [--out deploy/mabna-sim/generated/dq] [--database TotalSystem]
 
 Guard rails:
   - Standard library only. The tool holds no table or column name: every name is read from the source map. Committed
-    examples use the Sim* names of deploy/mabna-sim/example/purchase-source-map.example.json.
+    examples use the Sim* names of deploy/mabna-sim/example/purchase-source-map.example.json (merged with
+    example/sales-source-map.example.json for the Phase 8 sales records, spec 010 T055).
   - The scripts run against the SIMULATOR only, as sa, by hand with sqlcmd (quickstart section 0). Zharfa never runs them,
     and no login or permission is changed. Outputs are synthetic and go to a gitignored folder; never commit them.
   - Exit code 2 with a message when a required item of the map is missing or the map or date is invalid.
@@ -176,6 +177,14 @@ class Ctx:
         self.pay_chq = self._optional(entities, "payableCheque")
         self.pay_pay = self._optional(entities, "vendorPayment")
         self.pay_alloc = self._optional(entities, "paymentAllocation")
+        # Phase 8 (spec 010, T055) optional sales entities: absent entities only skip the sales records,
+        # so a purchasing-only map keeps its Release 1 counts unchanged.
+        self.sales_inv = self._optional(entities, "salesInvoice")
+        self.sales_ret = self._optional(entities, "salesReturn")
+        self.sales_line = self._optional(entities, "salesLine")
+        self.pharmacy = self._optional(entities, "pharmacy")
+        self.rec_doc = self._optional(entities, "receivableDocument")
+        self.rec_chq = self._optional(entities, "receivableCheque")
         self.database = database
         self.date_text = date_text
         jy, jm, jd = parse_jalali(date_text)
@@ -437,13 +446,16 @@ def financial_record(plan, n, entity, template_var, base_var, issue, sets, note,
         "ELSE",
         "BEGIN",
         f"    DECLARE @f{n} bigint = {base_var} + {n};",
-        f"    EXEC #dq_clone {nstr(entity.obj)}, {nstr(keycol)}, {template_var}, CAST(@f{n} AS nvarchar(100));",
+        # EXEC cannot take expressions (tester flow9): the cloned key is cast once into its own
+        # variable, which the EXEC, the UPDATE ... WHERE and the SimDqSeed INSERT all reuse.
+        f"    DECLARE @k{n} nvarchar(100) = CAST(@f{n} AS nvarchar(100));",
+        f"    EXEC #dq_clone {nstr(entity.obj)}, {nstr(keycol)}, {template_var}, @k{n};",
     ]
     if sets:
         body.append(f"    UPDATE {qualified(entity.obj)} SET {', '.join(sets)} "
-                    f"WHERE {br(keycol)} = CAST(@f{n} AS nvarchar(100));")
+                    f"WHERE {br(keycol)} = @k{n};")
     body.append(f"    INSERT INTO dbo.SimDqSeed (object, key_value, kind, issue_type, note) VALUES ("
-                f"{nstr(entity.obj)}, CAST(@f{n} AS nvarchar(100)), N'flagged', {nstr(issue)}, {nstr(note)});")
+                f"{nstr(entity.obj)}, @k{n}, N'flagged', {nstr(issue)}, {nstr(note)});")
     body.append("END")
     plan.add("\n".join(body))
     plan.expected[issue] += 1
@@ -539,6 +551,46 @@ def build_plan(ctx):
     for ent, tv, bv in ((ctx.pay_doc, "tPayDoc", "kPayDoc"),
                         (ctx.pay_chq, "tChq", "kChq"),
                         (ctx.pay_pay, "tPay", "kPay")):
+        if ent is not None and ent.col("key"):
+            kc = ent.col("key")
+            header.append(f"DECLARE @{tv} nvarchar(100), @{bv} bigint;")
+            header.append(
+                f"SELECT TOP (1) @{tv} = CAST(d.{br(kc)} AS nvarchar(100)) FROM {qualified(ent.obj)} AS d "
+                f"ORDER BY d.{br(kc)};")
+            header.append(
+                f"SELECT @{bv} = ISNULL(MAX(TRY_CAST(x.{br(kc)} AS bigint)), 0) + 100000 "
+                f"FROM {qualified(ent.obj)} AS x;")
+    # Phase 8 (spec 010, T055): templates and key bases for the mapped sales entities. The sales line
+    # template is a line of a NON-CANCELLED sales invoice (the quality rules join the document); the
+    # receivable templates are any rows of their tables. A pharmacy key that exists nowhere
+    # (@noPharmacy) drives the "pointing at no master" records.
+    sales_inv_key = ctx.sales_inv.col("key") if ctx.sales_inv else None
+    if ctx.sales_inv is not None and sales_inv_key:
+        slf = ctx.filter_predicate(ctx.sales_inv, "d")
+        sln = ctx.not_cancelled(ctx.sales_inv, "d")
+        header.append("DECLARE @tSalesDoc nvarchar(100), @kSalesDoc bigint, @noPharmacy bigint = NULL;")
+        header.append(
+            f"SELECT TOP (1) @tSalesDoc = CAST(d.{br(sales_inv_key)} AS nvarchar(100)) FROM {qualified(ctx.sales_inv.obj)} AS d "
+            f"WHERE {slf} AND {sln} ORDER BY d.{br(sales_inv_key)};")
+        header.append(
+            f"SELECT @kSalesDoc = ISNULL(MAX(TRY_CAST(x.{br(sales_inv_key)} AS bigint)), 0) + 100000 "
+            f"FROM {qualified(ctx.sales_inv.obj)} AS x;")
+        if ctx.sales_line is not None and ctx.sales_line.col("key"):
+            sl_key, sl_doc = ctx.sales_line.col("key"), ctx.sales_line.col("documentKey")
+            header.append("DECLARE @tSalesLine nvarchar(100), @kSalesLine bigint;")
+            header.append(
+                f"SELECT TOP (1) @tSalesLine = CAST(i.{br(sl_key)} AS nvarchar(100)) FROM {qualified(ctx.sales_line.obj)} AS i "
+                f"WHERE i.{br(sl_doc)} = @tSalesDoc ORDER BY i.{br(sl_key)};")
+            header.append(
+                f"SELECT @kSalesLine = ISNULL(MAX(TRY_CAST(x.{br(sl_key)} AS bigint)), 0) + 100000 "
+                f"FROM {qualified(ctx.sales_line.obj)} AS x;")
+        if ctx.pharmacy is not None and ctx.pharmacy.col("key"):
+            ph_key = ctx.pharmacy.col("key")
+            header.append(
+                f"SELECT @noPharmacy = ISNULL(MAX(TRY_CAST(x.{br(ph_key)} AS bigint)), 0) + 100000 "
+                f"FROM {qualified(ctx.pharmacy.obj)} AS x;")
+    for ent, tv, bv in ((ctx.rec_doc, "tRecDoc", "kRecDoc"),
+                        (ctx.rec_chq, "tRChq", "kRChq")):
         if ent is not None and ent.col("key"):
             kc = ent.col("key")
             header.append(f"DECLARE @{tv} nvarchar(100), @{bv} bigint;")
@@ -677,6 +729,133 @@ def build_plan(ctx):
     else:
         plan.skip(23, "duplicate-records", "vendorPayment.number or vendorPayment.vendorKey is not mapped",
                   pay_pay.obj if pay_pay else None)
+    # Record 21's future-dated payment clone repeats the template payment's (vendor, reference) too, so
+    # when the reference/vendor columns are mapped (DU2 active, record 23 generated) the template's group
+    # grows to three rows and DU2 flags BOTH clones — only the lowest row of a group is kept. The page
+    # therefore counts two payment rows (tester flow9: the tracked example measures duplicate-records 3
+    # = record 5's cloned invoice + records 21 and 23's clones), and the manifest must expect that.
+    # Counting only under the record-23 map condition keeps a purchasing-only map at 1 (no payments
+    # synced) and a map without the payment date at 2 (no record-21 clone); the record-23 run-time
+    # guard (empty template reference or vendor) still lands the skip in the apply manifest, as before.
+    if (pay_pay is not None and pay_pay.col("key") and pay_pay.col("date")
+            and pay_pay.col("number") and pay_pay.col("vendorKey")):
+        plan.expected["duplicate-records"] += 1
+
+    # Phase 8 (spec 010, T055): the four Release 2 bad-record kinds. Every name comes from the (merged)
+    # map; each record is cloned from a template row and guarded at run time, so an unrecognised or
+    # unmapped entity is skipped and the manifest keeps matching the real counts. A cancelled receivable
+    # control row proves the cancelled exclusion of the rules.
+    sales_line_unknown = "sales-line-unknown-product"
+    sales_doc_unknown = "sales-document-unknown-pharmacy"
+    rec_doc_unknown = "receivable-document-unknown-pharmacy"
+    rec_chq_unknown = "receivable-cheque-unknown-pharmacy"
+
+    # 24: a sales line with no product (its document stays non-cancelled).
+    if ctx.sales_line is not None and ctx.sales_line.col("key"):
+        financial_record(
+            plan, 24, ctx.sales_line, "@tSalesLine", "@kSalesLine", sales_line_unknown,
+            [f"{br(ctx.sales_line.col('productKey'))} = NULL"] if ctx.sales_line.col("productKey") else [],
+            "sales line without a product",
+            needs=["productKey"], nullable_item="productKey")
+    else:
+        plan.skip(24, sales_line_unknown, "salesLine is not in the map or its key is composite/unmapped",
+                  ctx.sales_line.obj if ctx.sales_line else None)
+
+    # 25: a sales line pointing at a product key that exists nowhere in the (shared) product master.
+    if ctx.sales_line is not None and ctx.sales_line.col("key") and ctx.sales_line.col("productKey"):
+        financial_record(
+            plan, 25, ctx.sales_line, "@tSalesLine", "@kSalesLine", sales_line_unknown,
+            [f"{br(ctx.sales_line.col('productKey'))} = @noProduct"],
+            "sales line pointing at no product master",
+            needs=["productKey"], guards=["@noProduct IS NOT NULL"])
+    else:
+        plan.skip(25, sales_line_unknown, "salesLine.productKey is not mapped (or the product master is absent)",
+                  ctx.sales_line.obj if ctx.sales_line else None)
+
+    # 26: a sales document without a pharmacy (one issue covers its lines).
+    if ctx.sales_inv is not None and ctx.sales_inv.col("key"):
+        financial_record(
+            plan, 26, ctx.sales_inv, "@tSalesDoc", "@kSalesDoc", sales_doc_unknown,
+            [f"{br(ctx.sales_inv.col('pharmacyKey'))} = NULL"] if ctx.sales_inv.col("pharmacyKey") else [],
+            "sales document without a pharmacy",
+            needs=["pharmacyKey"], nullable_item="pharmacyKey")
+    else:
+        plan.skip(26, sales_doc_unknown, "salesInvoice is not in the map or its key is composite/unmapped",
+                  ctx.sales_inv.obj if ctx.sales_inv else None)
+
+    # 27: a sales document pointing at a pharmacy key that exists nowhere.
+    if ctx.sales_inv is not None and ctx.sales_inv.col("key") and ctx.sales_inv.col("pharmacyKey"):
+        financial_record(
+            plan, 27, ctx.sales_inv, "@tSalesDoc", "@kSalesDoc", sales_doc_unknown,
+            [f"{br(ctx.sales_inv.col('pharmacyKey'))} = @noPharmacy"],
+            "sales document pointing at no pharmacy master",
+            needs=["pharmacyKey"], guards=["@noPharmacy IS NOT NULL"])
+    else:
+        plan.skip(27, sales_doc_unknown, "salesInvoice.pharmacyKey is not mapped (or the pharmacy master is absent)",
+                  ctx.sales_inv.obj if ctx.sales_inv else None)
+
+    # 28: a receivable document without a pharmacy.
+    if ctx.rec_doc is not None and ctx.rec_doc.col("key"):
+        financial_record(
+            plan, 28, ctx.rec_doc, "@tRecDoc", "@kRecDoc", rec_doc_unknown,
+            [f"{br(ctx.rec_doc.col('pharmacyKey'))} = NULL"] if ctx.rec_doc.col("pharmacyKey") else [],
+            "receivable document without a pharmacy",
+            needs=["pharmacyKey"], nullable_item="pharmacyKey")
+    else:
+        plan.skip(28, rec_doc_unknown, "receivableDocument is not in the map or its key is composite/unmapped",
+                  ctx.rec_doc.obj if ctx.rec_doc else None)
+
+    # 29: a receivable cheque without a pharmacy.
+    if ctx.rec_chq is not None and ctx.rec_chq.col("key"):
+        financial_record(
+            plan, 29, ctx.rec_chq, "@tRChq", "@kRChq", rec_chq_unknown,
+            [f"{br(ctx.rec_chq.col('pharmacyKey'))} = NULL"] if ctx.rec_chq.col("pharmacyKey") else [],
+            "receivable cheque without a pharmacy",
+            needs=["pharmacyKey"], nullable_item="pharmacyKey")
+    else:
+        plan.skip(29, rec_chq_unknown, "receivableCheque is not in the map or its key is composite/unmapped",
+                  ctx.rec_chq.obj if ctx.rec_chq else None)
+
+    # 30 (control, not counted): a CANCELLED receivable document without a pharmacy — the rules exclude
+    # cancelled rows, so this one must never appear in the counts. Needs a rule=column cancelled column.
+    cancel_spec = (ctx.rec_doc.data.get("cancelled") or {}) if ctx.rec_doc else {}
+    cancel_col = cancel_spec.get("column") if cancel_spec.get("rule") == "column" else None
+    if ctx.rec_doc is not None and ctx.rec_doc.col("key") and ctx.rec_doc.col("pharmacyKey") and cancel_col:
+        control_sets = [
+            f"{br(ctx.rec_doc.col('pharmacyKey'))} = NULL",
+            f"{br(cancel_col)} = {lit(cancel_spec.get('value'))}",
+        ]
+        conds = [
+            "@tRecDoc IS NOT NULL",
+            f"EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID({nstr(ctx.rec_doc.obj)}) "
+            f"AND name = {nstr(ctx.rec_doc.col('pharmacyKey'))} AND is_nullable = 1)",
+        ]
+        plan.add(
+            "\n".join([
+                "-- 30 (control): a cancelled receivable document without a pharmacy; never flagged.",
+                f"IF NOT ({' AND '.join(conds)})",
+                f"    INSERT INTO dbo.SimDqSeed (object, key_value, kind, issue_type, note) VALUES ("
+                f"{nstr(ctx.rec_doc.obj)}, N'-', N'skipped', {nstr(rec_doc_unknown)}, "
+                f"N'record 30: template row or nullable column missing');",
+                "ELSE",
+                "BEGIN",
+                "    DECLARE @f30 bigint = @kRecDoc + 30;",
+                # EXEC cannot take expressions (tester flow9): same declared-variable pattern as
+                # financial_record, so the control clone loads under sqlcmd -b too.
+                "    DECLARE @k30 nvarchar(100) = CAST(@f30 AS nvarchar(100));",
+                f"    EXEC #dq_clone {nstr(ctx.rec_doc.obj)}, {nstr(ctx.rec_doc.col('key'))}, @tRecDoc, @k30;",
+                f"    UPDATE {qualified(ctx.rec_doc.obj)} SET {', '.join(control_sets)} "
+                f"WHERE {br(ctx.rec_doc.col('key'))} = @k30;",
+                f"    INSERT INTO dbo.SimDqSeed (object, key_value, kind, issue_type, note) VALUES ("
+                f"{nstr(ctx.rec_doc.obj)}, @k30, N'control', {nstr(rec_doc_unknown)}, "
+                f"N'record 30: cancelled row without a pharmacy; must stay unflagged');",
+                "END",
+            ]))
+        if ctx.rec_doc.obj not in plan.financial_objects:
+            plan.financial_objects.append(ctx.rec_doc.obj)
+    else:
+        plan.skip(30, rec_doc_unknown, "receivableDocument.cancelled rule=column is not mapped",
+                  ctx.rec_doc.obj if ctx.rec_doc else None)
 
     return plan
 
@@ -821,7 +1000,7 @@ def load_map(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--map", required=True, help="purchase source map JSON (generated or the tracked example)")
+    parser.add_argument("--map", required=True, help="merged source map JSON (generated, or a tracked example map)")
     parser.add_argument("--date", required=True, help="Jalali date of the bad documents, yyyy/mm/dd (test month)")
     parser.add_argument("--out", default="deploy/mabna-sim/generated/dq", help="output folder (gitignored)")
     parser.add_argument("--database", default="TotalSystem", help="simulator database name")
