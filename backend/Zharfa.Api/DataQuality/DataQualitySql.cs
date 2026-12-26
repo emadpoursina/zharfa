@@ -44,8 +44,8 @@ public static class DataQualitySql
 
     private const string SalesLineFrom = "mabna.sales_line l JOIN mabna.sales_document d ON d.document_id = l.document_id";
 
-    /// <summary>The twenty-two rules MV1–MV4, DU1–DU2, BR1–BR4, PI1, DT1–DT5, QT1 and AM1–AM4 in the data-model order.
-    /// The Phase 6 additions (MV5, DU2, BR4, DT3–DT5, AM4) cover the synced payables, cheques and payments.</summary>
+    /// <summary>The twenty-four rules MV1–MV5, DU1–DU2, BR1–BR6, PI1, DT1–DT5, QT1 and AM1–AM4 in the data-model order,
+    /// then the four Phase 8 rules. The Phase 6 additions (MV5, DU2, BR4–BR6, DT3–DT5, AM4) cover the synced payables, cheques and payments.</summary>
     public static IReadOnlyList<DataQualityRule> Rules { get; } =
     [
         Document("MV1", "missing-values", "number", "missing",
@@ -126,6 +126,14 @@ public static class DataQualitySql
         Financial("BR4", "broken-relationships", "payable", "vendor", "not-in-master",
             "payable_cheque", "d.payable_cheque_id", "mabna.payable_cheque d",
             "NOT d.cancelled AND @chequeVendorMapped AND d.vendor_source_key IS NOT NULL AND d.vendor_id IS NULL"),
+        // BR5/BR6: the document and payment twins of BR4. A vendor that leaves the source drops off the Financials
+        // list, so these hits are where an Admin sees that its payables and payments remain.
+        Financial("BR5", "broken-relationships", "payable", "vendor", "not-in-master",
+            "payable_document", "d.payable_document_id", "mabna.payable_document d",
+            "NOT d.cancelled AND @financialVendorMapped AND d.vendor_source_key IS NOT NULL AND d.vendor_id IS NULL"),
+        Financial("BR6", "broken-relationships", "payment", "vendor", "not-in-master",
+            "vendor_payment", "d.vendor_payment_id", "mabna.vendor_payment d",
+            "NOT d.cancelled AND @paymentVendorMapped AND d.vendor_source_key IS NOT NULL AND d.vendor_id IS NULL"),
         Financial("DT3", "invalid-dates", "payable", "date", "future",
             "payable_document", "d.payable_document_id", "mabna.payable_document d",
             "NOT d.cancelled AND d.jalali_key > @todayKey"),

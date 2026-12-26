@@ -1,7 +1,9 @@
 namespace Zharfa.Api.Tests.DataQuality;
 
 using System;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Zharfa.Api.DataQuality;
 
 /// <summary>
@@ -13,9 +15,9 @@ public class DataQualitySqlTests
     private static DataQualityRule Rule(string id) => DataQualitySql.Rules.Single(rule => rule.Id == id);
 
     [Fact]
-    public void There_are_the_twenty_six_rule_ids_of_the_data_model()
+    public void There_are_the_twenty_eight_rule_ids_of_the_data_model()
     {
-        // The twenty-two Release 1/6 rules keep their exact order; the four Phase 8 rules are last.
+        // The twenty-four Phase 1-7 rules keep their exact order; the four Phase 8 rules are last.
         var ids = DataQualitySql.Rules.Select(rule => rule.Id).ToArray();
 
         Assert.Equal(
@@ -24,7 +26,7 @@ public class DataQualitySqlTests
                 "MV1", "MV2", "MV3", "MV4", "DU1", "BR1", "BR2", "BR3", "PI1", "DT1", "DT2", "QT1",
                 "AM1", "AM2", "AM3",
                 // Phase 6 (spec 008): financial rules over the synced payables, cheques and payments.
-                "MV5", "BR4", "DT3", "DT4", "DT5", "AM4", "DU2",
+                "MV5", "BR4", "BR5", "BR6", "DT3", "DT4", "DT5", "AM4", "DU2",
                 // Phase 8 (spec 010): the sales/receivables rules (T049).
                 "SLP1", "SDP1", "RDP1", "RCP1",
             },
@@ -137,6 +139,8 @@ public class DataQualitySqlTests
     [InlineData("AM3", "inconsistent-amounts", "document", "document-discount", "doc-discount-exceeds-lines")]
     [InlineData("MV5", "missing-values", "payable", "vendor", "missing")]
     [InlineData("BR4", "broken-relationships", "payable", "vendor", "not-in-master")]
+    [InlineData("BR5", "broken-relationships", "payable", "vendor", "not-in-master")]
+    [InlineData("BR6", "broken-relationships", "payment", "vendor", "not-in-master")]
     [InlineData("DT3", "invalid-dates", "payable", "date", "future")]
     [InlineData("DT4", "invalid-dates", "payable", "date", "too-early")]
     [InlineData("DT5", "invalid-dates", "payment", "date", "future")]
@@ -180,9 +184,40 @@ public class DataQualitySqlTests
     [InlineData("BR3", "@categoryMapped")]
     [InlineData("MV5", "@financialVendorMapped")]
     [InlineData("BR4", "@chequeVendorMapped")]
+    [InlineData("BR5", "@financialVendorMapped")]
+    [InlineData("BR6", "@paymentVendorMapped")]
     public void Mapped_rules_bind_their_mapped_flag(string id, string flag)
     {
         Assert.Contains(flag, Rule(id).Sql, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("BR4", "payable_cheque", "@chequeVendorMapped")]
+    [InlineData("BR5", "payable_document", "@financialVendorMapped")]
+    [InlineData("BR6", "vendor_payment", "@paymentVendorMapped")]
+    public void Every_payables_table_flags_a_non_cancelled_row_whose_vendor_is_not_in_the_master(
+        string id, string table, string flag)
+    {
+        var sql = Rule(id).Sql;
+
+        Assert.Contains($"'{table}:' || d.{table}_id", sql, StringComparison.Ordinal);
+        Assert.Contains(
+            $"FROM mabna.{table} d\nWHERE NOT d.cancelled AND {flag} AND d.vendor_source_key IS NOT NULL AND d.vendor_id IS NULL\n",
+            sql,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_validator_supplies_every_parameter_the_rules_name()
+    {
+        // The validator binds only the names it knows, so a missing one would fail every run at the database.
+        var validator = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "DataQualityValidator.cs"));
+        var names = DataQualitySql.Rules
+            .SelectMany(rule => Regex.Matches(rule.Sql, @"@(\w+)").Select(match => match.Groups[1].Value))
+            .Distinct();
+
+        Assert.All(names, name => Assert.True(
+            validator.Contains($"[\"{name}\"] =", StringComparison.Ordinal), $"@{name} is not supplied by the validator"));
     }
 
     [Fact]

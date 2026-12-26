@@ -239,7 +239,7 @@ On-site: add **§7.8 Phase 6 payables** to `specs/002-mabna-accounting-connector
 
 ## R13. Data quality notice (FR-031)
 
-**Decision.** Do not invent a second DQ product. Add financial report keys to `ReportKeys` / `DataQualityCatalog.AffectedReports` for existing types that can flag payable/cheque/payment rows (missing values, duplicates, broken vendor link, invalid dates, inconsistent amounts). Financial views whose scope includes flagged rows show the existing notice. Unverified sources stay «داده در دسترس نیست», not a silent zero.
+**Decision.** Do not invent a second DQ product. Add financial report keys to `ReportKeys` / `DataQualityCatalog.AffectedReports` for existing types that can flag payable/cheque/payment rows (missing values, duplicates, broken vendor link, invalid dates, inconsistent amounts). The broken vendor link is checked on all three tables: cheques (BR4), payable documents (BR5) and payments (BR6). Financial views whose scope includes flagged rows show the existing notice. Unverified sources stay «داده در دسترس نیست», not a silent zero.
 
 Seeded bad financial rows in the simulator (optional extra in `dq_bad_records.py`) so Admin Data quality lists them; Financials still compute as specified.
 

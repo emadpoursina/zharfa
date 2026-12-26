@@ -52,6 +52,9 @@
     <None Include="../Zharfa.Api/Mabna/Sync/SyncRunner.cs" Link="sources/SyncRunner.cs">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="../Zharfa.Api/DataQuality/DataQualityValidator.cs" Link="sources/DataQualityValidator.cs">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="../Zharfa.Api/Purchasing/SalesReconciliation.cs" Link="sources/SalesReconciliation.cs">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
