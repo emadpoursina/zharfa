@@ -48,6 +48,9 @@ design. No real Mabna object, column, code, row or amount appears here.
   - Top products: net sales availability + `productMaster.shared` usable (or mapped separate
     `salesProduct` entity) + `product` entity/key/name (shared master) + the line's product link.
   - Receivable documents/cheques feed no Phase 8 figure.
+  - Every figure also needs the essential items of each entity it reads (the line's own key and gross
+    amount, master filters, the page column of a composite key): without one the sync skips the whole
+    table. Full list: data-model.md §4 and contracts/source-map.md "Essential items".
   - The same availability gates the CLI: an unavailable metric is listed as `unavailable` and never
     counted as a pass; for sales it blocks sign-off, keeps the run outcome not `pass`, and exits
     non-zero (see R11).

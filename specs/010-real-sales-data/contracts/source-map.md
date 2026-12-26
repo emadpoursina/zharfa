@@ -150,10 +150,33 @@ Reject the map (`source-map-invalid`) when any of these holds for a Release 2 en
 4. `salesLine.documentKey` missing or arity differs from `salesInvoice`/`salesReturn` keys.
 5. `salesLine.grossAmount.multiply` (if used) invalid or applied to another field.
 6. Composite key without `pageColumn`, or `idWatermark` header with composite key missing
-   `change.column`.
+   `change.column`. A `pageColumn` that is present but not usable is accepted here and skips the entity
+   ("Essential items" below).
 7. `productMaster.shared` missing/not boolean when status is confirmed/corrected; unknown is
    accepted and makes top products unavailable in production.
 8. `salesDiscountBasis.value`, when present, is not `line` or `lineAndDocument`, or its `status` is
    not one of `confirmed`/`corrected`/`candidate`/`unknown` when present (`sales-discount-basis-invalid`).
    A missing `salesDiscountBasis` or `unknown`/`candidate` status is accepted for map loading but is
    not usable in production and makes the dependent sales line-amount figures unavailable.
+
+## Essential items
+
+An entity is synced only when its own `status` **and** every essential item below are usable
+(`confirmed`/`corrected` in production). Otherwise the whole table is skipped, even when the entity
+itself is confirmed.
+
+| Entity | Essential items |
+|---|---|
+| `pharmacy`, `salesRepresentative`, `receivableCheque` | `key`, `pageColumn` (composite key only), every `filter` |
+| `salesInvoice`, `salesReturn`, `receivableDocument` | `key`, `pageColumn` (composite key only), `date`, every `filter` |
+| `salesLine` | `key`, `pageColumn` (composite key only), `documentKey`, `grossAmount` |
+
+- A skipped entity makes every figure that reads it unavailable: `source-item-unverified` when the item
+  is mapped but its status is not usable, `source-item-unmapped` when it has no column. For example, a
+  `salesReturn` with a composite key and a `candidate` `pageColumn` makes net sales unavailable; it never
+  shows net sales without the returns.
+- In production the Data sync page shows one warning per skipped entity. For a confirmed entity it lists
+  the blocking items by logical name (`salesReturn.pageColumn`), never a real object or column name.
+- This does not reject the map: Release 1 tables and the other sales entities still sync.
+- Any other item may stay `candidate`/`unknown` inside a confirmed entity: it is never read, and only the
+  figures that need it are unavailable (data-model.md §4).

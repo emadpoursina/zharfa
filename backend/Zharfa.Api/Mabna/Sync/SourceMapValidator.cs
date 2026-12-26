@@ -482,7 +482,7 @@ public static class SourceMapValidator
 /// <c>Sim*</c> example objects (the simulator/demo map and allowlist) is refused — the examples are
 /// demonstration stand-ins, never real objects.</item>
 /// <item><b>Warning:</b> a Release 2 entity that is mapped but <c>candidate</c>/<c>unknown</c> in
-/// production is never read (its source resolves to null and the run skips its table); the Data sync
+/// production, or confirmed with an unusable essential item (<see cref="SalesEntityRequirements"/>), is never read (its source resolves to null and the run skips its table); the Data sync
 /// page surfaces one warning per skipped entity so the missing table counts are explained.</item>
 /// </list>
 /// Demo/simulator mode is untouched: it keeps using the committed <c>Sim*</c> example map/allowlist.
@@ -526,9 +526,10 @@ public static class SourceMapProductionGate
 
     /// <summary>
     /// Warnings for a production map: one per Release 2 entity that is mapped but unusable in
-    /// production (candidate/unknown, or a missing/unusable top-level sales item). The entity is
+    /// production (candidate/unknown, or confirmed while an essential item such as the key or the page
+    /// column of a composite key is not usable), plus one for an unusable top-level sales item. The entity is
     /// skipped — never read — and its figures read «داده در دسترس نیست». Messages name the logical
-    /// entity only; no real object name is carried.
+    /// entity and items only; no real object or column name is carried.
     /// </summary>
     public static IReadOnlyList<string> Warnings(SourceMap? map, bool isProduction)
     {
@@ -538,7 +539,7 @@ public static class SourceMapProductionGate
             return warnings;
         }
 
-        foreach (var (entityName, entity) in SalesEntities(map))
+        foreach (var (entityName, entity, essentials) in SalesEntities(map))
         {
             if (entity is null)
             {
@@ -550,6 +551,16 @@ public static class SourceMapProductionGate
                 warnings.Add(
                     $"نهاد {entityName} در حالت production تأیید نشده است و خوانده نمی‌شود؛ شمارنده‌های این جدول صفر می‌ماند و شکل‌های وابسته «داده در دسترس نیست» را نشان می‌دهند. " +
                     $"Entity {entityName} is not verified for production and is never read; its table stays unsynced and the dependent figures show \"data unavailable\".");
+                continue;
+            }
+
+            var blocking = essentials(entity, isProduction);
+            if (blocking.Count > 0)
+            {
+                var items = blocking.Select(b => $"{entityName}.{b.Item}").ToList();
+                warnings.Add(
+                    $"نهاد {entityName} تأیید شده است، اما موارد ضروری آن در حالت production تأیید نشده یا ستون ندارند ({string.Join("، ", items)})؛ این نهاد خوانده نمی‌شود، جدول آن همگام نمی‌شود و شکل‌های وابسته «داده در دسترس نیست» را نشان می‌دهند. " +
+                    $"Entity {entityName} is verified, but essential items are not verified for production or have no column ({string.Join(", ", items)}); it is never read, its table stays unsynced and the dependent figures show \"data unavailable\".");
             }
         }
 
@@ -585,14 +596,14 @@ public static class SourceMapProductionGate
         yield return ("receivableCheque", map.ReceivableCheque);
     }
 
-    private static IEnumerable<(string Name, SourceMapEntity? Entity)> SalesEntities(SourceMap map)
+    private static IEnumerable<(string Name, SourceMapEntity? Entity, Func<SourceMapEntity?, bool, IReadOnlyList<SalesBlockingItem>> Essentials)> SalesEntities(SourceMap map)
     {
-        yield return ("pharmacy", map.Pharmacy);
-        yield return ("salesRepresentative", map.SalesRepresentative);
-        yield return ("salesInvoice", map.SalesInvoice);
-        yield return ("salesReturn", map.SalesReturn);
-        yield return ("salesLine", map.SalesLine);
-        yield return ("receivableDocument", map.ReceivableDocument);
-        yield return ("receivableCheque", map.ReceivableCheque);
+        yield return ("pharmacy", map.Pharmacy, SalesEntityRequirements.Master);
+        yield return ("salesRepresentative", map.SalesRepresentative, SalesEntityRequirements.Master);
+        yield return ("salesInvoice", map.SalesInvoice, SalesEntityRequirements.Document);
+        yield return ("salesReturn", map.SalesReturn, SalesEntityRequirements.Document);
+        yield return ("salesLine", map.SalesLine, SalesEntityRequirements.Line);
+        yield return ("receivableDocument", map.ReceivableDocument, SalesEntityRequirements.Document);
+        yield return ("receivableCheque", map.ReceivableCheque, SalesEntityRequirements.Cheque);
     }
 }
