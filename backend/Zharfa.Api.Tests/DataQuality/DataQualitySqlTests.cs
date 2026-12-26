@@ -221,6 +221,27 @@ public class DataQualitySqlTests
     }
 
     [Fact]
+    public void The_examples_resolve_the_record_ref_prefix_of_every_payables_and_payment_rule()
+    {
+        foreach (var rule in DataQualitySql.Rules.Where(rule => rule.RecordKind is "payable" or "payment"))
+        {
+            var prefix = Regex.Match(rule.Sql, @"'(\w+):' \|\|").Groups[1].Value;
+
+            Assert.NotEmpty(prefix);
+            Assert.Matches($@"f\.ref_prefix (= |IN \([^)]*)'{prefix}'", DataQualityService.ExamplesSql);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, "نامشخص")]
+    [InlineData(" ", "نامشخص")]
+    [InlineData("1042", "نامشخص (شناسهٔ منبع: ۱۰۴۲)")]
+    public void An_unlinked_vendor_shows_its_source_key_when_there_is_one(string? key, string expected)
+    {
+        Assert.Equal(expected, DataQualityService.UnknownVendor(key));
+    }
+
+    [Fact]
     public void Date_rules_bind_the_sync_day_and_the_earliest_key()
     {
         Assert.Contains("@todayKey", Rule("DT1").Sql, StringComparison.Ordinal);

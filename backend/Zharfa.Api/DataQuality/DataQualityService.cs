@@ -89,38 +89,52 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
     // sales line joins its document (number, Jalali date, pharmacy) and its product; the receivable
     // document/cheque join the pharmacy by their own scope. A missing pharmacy or product name is
     // shown as «نامشخص» by the reader, never dropped.
-    private const string ExamplesSql = """
+    // Payables and payments carry no id column on the issue row, so they resolve through record_ref
+    // (the prefixes of the Financial rules, plus DU2's 'payment:'); their date and vendor key are stamped
+    // on the issue row.
+    public const string ExamplesSql = """
         WITH flagged AS (
             SELECT DISTINCT ON (i.issue_type, i.record_ref)
                    i.issue_type, i.record_kind, i.record_ref, i.field,
                    i.document_id, i.product_id,
                    i.sales_document_id, i.sales_line_id,
-                   i.receivable_document_id, i.receivable_cheque_id, i.pharmacy_source_key
+                   i.receivable_document_id, i.receivable_cheque_id, i.pharmacy_source_key,
+                   i.vendor_source_key, i.jalali_key,
+                   split_part(i.record_ref, ':', 1) AS ref_prefix
             FROM data_quality_issue i
             WHERE i.run_id = @runId
             ORDER BY i.issue_type, i.record_ref, i.field
         ),
         ranked AS (
             SELECT f.issue_type, f.record_kind, f.record_ref, f.field,
-                   coalesce(d.doc_number, sd.doc_number, rd.doc_number) AS doc_number,
+                   coalesce(d.doc_number, sd.doc_number, rd.doc_number, pd.doc_number, pc.reference, vp.reference) AS doc_number,
                    coalesce(d.jalali_key,
                             sd.jalali_year * 10000 + sd.jalali_month * 100 + sd.jalali_day,
                             rd.jalali_year * 10000 + rd.jalali_month * 100 + rd.jalali_day,
                             CASE WHEN rc.jalali_year IS NULL THEN NULL
-                                 ELSE rc.jalali_year * 10000 + rc.jalali_month * 100 + rc.jalali_day END) AS jalali_key,
+                                 ELSE rc.jalali_year * 10000 + rc.jalali_month * 100 + rc.jalali_day END,
+                            f.jalali_key) AS jalali_key,
                    vn.name_fa AS vendor_name,
                    coalesce(pn.name_fa, slp.name_fa) AS product_name,
                    php.name_fa AS pharmacy_name,
+                   f.vendor_source_key,
                    row_number() OVER (PARTITION BY f.issue_type
                                       ORDER BY coalesce(d.jalali_key,
                                                         sd.jalali_year * 10000 + sd.jalali_month * 100 + sd.jalali_day,
                                                         rd.jalali_year * 10000 + rd.jalali_month * 100 + rd.jalali_day,
                                                         CASE WHEN rc.jalali_year IS NULL THEN NULL
-                                                             ELSE rc.jalali_year * 10000 + rc.jalali_month * 100 + rc.jalali_day END) DESC NULLS LAST,
+                                                             ELSE rc.jalali_year * 10000 + rc.jalali_month * 100 + rc.jalali_day END,
+                                                        f.jalali_key) DESC NULLS LAST,
                                       f.record_ref) AS rn
             FROM flagged f
             LEFT JOIN mabna.purchase_document d ON d.document_id = f.document_id
-            LEFT JOIN mabna.vendor vn ON vn.vendor_id = d.vendor_id
+            LEFT JOIN mabna.payable_document pd ON pd.payable_document_id =
+                CASE WHEN f.ref_prefix = 'payable_document' THEN split_part(f.record_ref, ':', 2)::bigint END
+            LEFT JOIN mabna.payable_cheque pc ON pc.payable_cheque_id =
+                CASE WHEN f.ref_prefix = 'payable_cheque' THEN split_part(f.record_ref, ':', 2)::bigint END
+            LEFT JOIN mabna.vendor_payment vp ON vp.vendor_payment_id =
+                CASE WHEN f.ref_prefix IN ('vendor_payment', 'payment') THEN split_part(f.record_ref, ':', 2)::bigint END
+            LEFT JOIN mabna.vendor vn ON vn.vendor_id = coalesce(d.vendor_id, pd.vendor_id, pc.vendor_id, vp.vendor_id)
             LEFT JOIN mabna.product pn ON pn.product_id = f.product_id
             LEFT JOIN mabna.sales_document sd ON sd.document_id = f.sales_document_id
             LEFT JOIN mabna.sales_line sl ON sl.line_id = f.sales_line_id
@@ -129,7 +143,7 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
             LEFT JOIN mabna.receivable_cheque rc ON rc.cheque_id = f.receivable_cheque_id
             LEFT JOIN mabna.pharmacy php ON php.pharmacy_id = coalesce(sd.pharmacy_id, rd.pharmacy_id, rc.pharmacy_id)
         )
-        SELECT issue_type, record_kind, field, doc_number, jalali_key, vendor_name, product_name, pharmacy_name
+        SELECT issue_type, record_kind, field, doc_number, jalali_key, vendor_name, product_name, pharmacy_name, vendor_source_key
         FROM ranked
         WHERE rn <= @perType
         ORDER BY issue_type, rn
@@ -304,6 +318,7 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
             var vendorName = reader.IsDBNull(5) ? null : reader.GetString(5);
             var productName = reader.IsDBNull(6) ? null : reader.GetString(6);
             var pharmacyName = reader.IsDBNull(7) ? null : reader.GetString(7);
+            var vendorKey = reader.IsDBNull(8) ? null : reader.GetString(8);
 
             // Phase 8 kinds: sales_document/sales_line/receivable_document/receivable_cheque. Their
             // example shows the pharmacy where the vendor column is empty; a missing name is «نامشخص».
@@ -312,8 +327,8 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
                 RecordKind: kind,
                 DocumentNumber: kind == "product" ? null : number,
                 DateJalali: kind == "product" || jalaliKey is null ? null : JalaliText(jalaliKey.Value),
-                Vendor: kind == "product" ? null : vendorName ?? UnknownName,
-                Product: kind == "document" ? null : productName ?? UnknownName,
+                Vendor: kind == "product" ? null : vendorName ?? UnknownVendor(vendorKey),
+                Product: kind is "document" or "payable" or "payment" ? null : productName ?? UnknownName,
                 Field: field,
                 FieldLabel: DataQualityCatalog.FieldLabel(field),
                 Pharmacy: isSalesKind ? pharmacyName ?? UnknownName : null);
@@ -348,6 +363,15 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
 
     private static DateTimeOffset Utc(DateTime value) =>
         new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
+
+    /// <summary>
+    /// The vendor text when no vendor is linked: «نامشخص», with the source key when the issue row carries one
+    /// (payables and payments), so the Admin can find a vendor that is no longer in the vendor list.
+    /// </summary>
+    public static string UnknownVendor(string? vendorSourceKey) =>
+        string.IsNullOrWhiteSpace(vendorSourceKey)
+            ? UnknownName
+            : $"{UnknownName} (شناسهٔ منبع: {JalaliDate.ToPersianDigits(vendorSourceKey)})";
 
     /// <summary>A Jalali day key as <c>yyyy/mm/dd</c> with Persian digits.</summary>
     private static string JalaliText(int key)

@@ -14,6 +14,7 @@
 - On-site preparation: checklist §7.9 (all seven items and the F35 accounting questions) and a gitignored visit runbook covering §7.7, §7.8, the one-month vendor-balance reconcile and §7.9; the on-site exit criteria stay unticked until the visit.
 ### Fixed
 - Data quality: payable documents and vendor payments whose vendor is not in the vendor list are now flagged under «ارتباط‌های ناقص» (rules BR5 and BR6), as payable cheques already were; cancelled rows are excluded and no financial figure changes.
+- Data quality examples: payables and payments now show their number, date and vendor; a vendor that is no longer in the vendor list shows its source key.
 
 ## [Unreleased] - Manager-laptop update from a link
 ### Added
