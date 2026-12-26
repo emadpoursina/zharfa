@@ -833,7 +833,7 @@ export function getAuditLog(params: AuditQueryParams = {}): Promise<AuditPage> {
 }
 
 export interface DataQualityExample {
-  recordKind: 'document' | 'line' | 'product' | 'sales_document' | 'sales_line' | 'receivable_document' | 'receivable_cheque';
+  recordKind: 'document' | 'line' | 'product' | 'payable' | 'payment' | 'sales_document' | 'sales_line' | 'receivable_document' | 'receivable_cheque';
   documentNumber: string | null;
   dateJalali: string | null;
   vendor: string | null;
