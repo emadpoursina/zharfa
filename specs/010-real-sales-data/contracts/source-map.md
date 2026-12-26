@@ -123,7 +123,8 @@ Notes:
   no Phase 8 figure depends on the representative entity. A missing/unverified representative map
   does not blank sales figures (it is not in any Phase 8 metric dependency).
 - Missing entity/field or status `unknown`/`candidate` in production does not fail map loading; it
-  makes dependent figures unavailable (see data-model.md §4).
+  makes dependent figures unavailable (see data-model.md §4). Status does not exempt an entity from
+  the allowlist rule: see "Unconfirmed entities in production" below.
 - All Release 1 validation rules still apply to each entity: identifier policy, hard exclusions,
   allowlist membership, filter op/value, date format, change strategy, composite key/page column
   rules, amount sign, cancelled rule.
@@ -134,10 +135,28 @@ Notes:
   names (`deploy/mabna-sim/example/sales-allowlist.example.txt`, or merged example) and is used
   only by the simulator/demo install.
 - The production live allowlist keeps the Release 1 verified objects and gains a Release 2 object
-  only after the on-site source map marks all items the object backs as `confirmed` or
-  `corrected`. A map entity whose object is not on the allowlist or that is `candidate`/`unknown`
-  is never synced in production; validation reports the problem and the Data sync page shows it.
+  only after the on-site visit marks every entity the object backs as `confirmed` or `corrected`
+  (the entity's own `status`). A single field may stay `candidate`/`unknown` inside a confirmed
+  entity: it is never read, and only the figures that need it are unavailable. Essential fields are
+  the exception: without a usable key, header/document date, line amount, line document link or filter
+  column the whole entity is skipped, so treat it as unconfirmed.
 - The committed example map/allowlist contains zero real Mabna object or column names.
+
+### Unconfirmed entities in production
+
+Decided 2026-12-26: **an unconfirmed entity stays out of the production map.** It is kept in a
+separate gitignored worksheet map, and is added to the production map and the live allowlist
+together once it is confirmed.
+
+- A mapped entity whose object is not on the allowlist rejects the whole map, whatever its status, so
+  the Release 1 sync and the reconcile commands are refused too. Nothing is read, the synced copy is
+  kept, and the Data sync page lists the problem.
+- An entity left out is unmapped: its table is not synced, its figures are unavailable and the Data
+  sync page shows no warning for it.
+- A mapped, allowlisted `candidate`/`unknown` entity is still skipped with a Data sync warning. That
+  is a second line of defence; do not allowlist an unconfirmed object to reach it.
+- The allowlist is read at startup, so restart the api after changing it. The map is re-read before
+  every run.
 
 ## Validation rule additions (startup and before every run)
 

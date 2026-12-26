@@ -174,7 +174,9 @@ never amounts, rows or real object names (the real names live only in the gitign
 `deploy/mabna-config/sales-source-map.candidate.json` and its corrected successor). Mabna stays read-only:
 `HOST_ID()`-filtered report views are never read or allowlisted for these items either, the live allowlist gains
 a Release 2 object only after its items are marked `confirmed`/`corrected`, and the committed `Sim*` example
-map/allowlist stays simulator/demo-only. **The on-site exit criterion stays unticked until this section runs.**
+map/allowlist stays simulator/demo-only. The candidate map is a worksheet, not the live map: an unconfirmed table
+stays out of the live map, because one table that is not on the allowlist stops the whole sync, purchasing included
+(`specs/010-real-sales-data/contracts/source-map.md`, "Unconfirmed entities in production"). **The on-site exit criterion stays unticked until this section runs.**
 
 - [ ] **Dev** Pharmacy (customer) master: object, key (captured PK is composite — center + code), name column and
   collation (Arabic ي vs Persian ی), optional display code, active marker (a lookup code, not boolean — decide
