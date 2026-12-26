@@ -17,7 +17,7 @@ Open accounting payables / credit notes (entity `payableDocument`).
 | `payable_document_id` | bigint identity PK | |
 | `source_key` | text UNIQUE NOT NULL | |
 | `vendor_source_key` | text NULL | Relink to `mabna.vendor` |
-| `vendor_id` | bigint NULL FK vendor | |
+| `vendor_id` | bigint NULL FK vendor | NULL when the vendor is not in the master: the sync detaches it before deleting a vendor that left the source, keeps `vendor_source_key`, and re-links it when the vendor returns |
 | `doc_date` | date NOT NULL | As-of: included when `doc_date ≤ period_end` |
 | `jalali_year/month/day` | smallint | Same CHECKs as purchase documents |
 | `doc_number` | text NULL | Reference shown to users |
@@ -34,7 +34,7 @@ Index: `(vendor_id, doc_date)` WHERE NOT cancelled.
 | `payable_cheque_id` | bigint identity PK | |
 | `source_key` | text UNIQUE NOT NULL | |
 | `vendor_source_key` | text NULL | |
-| `vendor_id` | bigint NULL FK | |
+| `vendor_id` | bigint NULL FK | Detached and re-linked as in `payable_document` |
 | `issue_date` | date NOT NULL | Included in outstanding/balance when `issue_date ≤ period_end` |
 | `jalali_*` | | From issue date |
 | `reference` | text NULL | Cheque / instrument number |
@@ -57,7 +57,7 @@ Completed payments (entity `vendorPayment`).
 | `vendor_payment_id` | bigint identity PK | |
 | `source_key` | text UNIQUE NOT NULL | |
 | `vendor_source_key` | text NULL | |
-| `vendor_id` | bigint NULL FK | |
+| `vendor_id` | bigint NULL FK | Detached and re-linked as in `payable_document` |
 | `paid_at` | date NOT NULL | Payment or clear date; history filter `paid_at` in period |
 | `jalali_*` | | From paid_at |
 | `reference` | text NULL | |

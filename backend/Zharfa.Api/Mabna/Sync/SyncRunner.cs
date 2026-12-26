@@ -303,6 +303,19 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         {
             await using var detach = Cmd(run.Connection, run.Tx, DetachVendorSql);
             await detach.ExecuteNonQueryAsync(cancellationToken);
+
+            // The payables tables hold the same vendor_id FK (0011, no ON DELETE action), so a vendor
+            // that leaves the source must detach them too — otherwise the delete below fails and rolls
+            // back the single sync transaction, wedging every later "Sync now". Run even when no
+            // financial entity is mapped: rows may remain from an earlier mapped sync. The rows keep
+            // vendor_source_key, which the financial figures filter on and RelinkAsync restores from.
+            await using var detachPayableDocuments = Cmd(run.Connection, run.Tx, DetachVendorPayableDocumentsSql);
+            await detachPayableDocuments.ExecuteNonQueryAsync(cancellationToken);
+            await using var detachPayableCheques = Cmd(run.Connection, run.Tx, DetachVendorPayableChequesSql);
+            await detachPayableCheques.ExecuteNonQueryAsync(cancellationToken);
+            await using var detachPayments = Cmd(run.Connection, run.Tx, DetachVendorPaymentsSql);
+            await detachPayments.ExecuteNonQueryAsync(cancellationToken);
+
             await using var delete = Cmd(run.Connection, run.Tx, DeleteVendorSql);
             return Convert.ToInt32(await delete.ExecuteScalarAsync(cancellationToken));
         }
@@ -2336,6 +2349,25 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
 
     private const string DetachVendorSql = """
         UPDATE mabna.purchase_document SET vendor_id = NULL
+        WHERE vendor_id IN (SELECT v.vendor_id FROM mabna.vendor v
+                            WHERE NOT EXISTS (SELECT 1 FROM stage_vendor s WHERE s.source_key = v.source_key))
+        """;
+
+    // The payables twins of DetachVendorSql: same absent-from-stage_vendor vendor set as DeleteVendorSql.
+    private const string DetachVendorPayableDocumentsSql = """
+        UPDATE mabna.payable_document SET vendor_id = NULL
+        WHERE vendor_id IN (SELECT v.vendor_id FROM mabna.vendor v
+                            WHERE NOT EXISTS (SELECT 1 FROM stage_vendor s WHERE s.source_key = v.source_key))
+        """;
+
+    private const string DetachVendorPayableChequesSql = """
+        UPDATE mabna.payable_cheque SET vendor_id = NULL
+        WHERE vendor_id IN (SELECT v.vendor_id FROM mabna.vendor v
+                            WHERE NOT EXISTS (SELECT 1 FROM stage_vendor s WHERE s.source_key = v.source_key))
+        """;
+
+    private const string DetachVendorPaymentsSql = """
+        UPDATE mabna.vendor_payment SET vendor_id = NULL
         WHERE vendor_id IN (SELECT v.vendor_id FROM mabna.vendor v
                             WHERE NOT EXISTS (SELECT 1 FROM stage_vendor s WHERE s.source_key = v.source_key))
         """;
