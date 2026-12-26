@@ -43,6 +43,9 @@
     <None Include="../../db/migrations/0007_purchasing_reports.sql" Link="migrations/0007_purchasing_reports.sql">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="../../db/migrations/0011_vendor_financials.sql" Link="migrations/0011_vendor_financials.sql">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="../../db/migrations/0012_real_sales_sync.sql" Link="migrations/0012_real_sales_sync.sql">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
