@@ -483,8 +483,9 @@ public static class SourceMapValidator
 /// demonstration stand-ins, never real objects.</item>
 /// <item><b>Warning:</b> a Release 2 entity that is mapped but <c>candidate</c>/<c>unknown</c> in
 /// production, or confirmed with an unusable essential item (<see cref="SalesEntityRequirements"/>), is never read (its source resolves to null and the run skips its table); the Data sync
-/// page surfaces one warning per skipped entity so the missing table counts are explained. A verified
-/// cancelled rule the sync cannot apply (<see cref="SourceMapCancelledField.IsApplicable"/>) also warns.</item>
+/// page surfaces one warning per skipped entity so the missing table counts are explained.</item>
+/// <item><b>Warning:</b> a sales or vendor-financial entity whose verified cancelled rule the sync cannot
+/// apply (<see cref="SourceMapCancelledField.IsApplicable"/>); its table is still read.</item>
 /// </list>
 /// Demo/simulator mode is untouched: it keeps using the committed <c>Sim*</c> example map/allowlist.
 /// </summary>
@@ -528,10 +529,11 @@ public static class SourceMapProductionGate
     /// <summary>
     /// Warnings for a production map: one per Release 2 entity that is mapped but unusable in
     /// production (candidate/unknown, or confirmed while an essential item such as the key or the page
-    /// column of a composite key is not usable), one per sales or vendor-financial entity whose verified
-    /// cancelled rule the sync cannot apply, plus one for an unusable top-level sales item. The entity is
-    /// skipped — never read — and its figures read «داده در دسترس نیست». Messages name the logical
-    /// entity and items only; no real object or column name is carried.
+    /// column of a composite key is not usable; the entity is skipped, never read), one per sales or
+    /// vendor-financial entity whose verified cancelled rule the sync cannot apply (the entity is still
+    /// read), plus one for an unusable top-level sales item. In every case the dependent figures read
+    /// «داده در دسترس نیست». Messages name the logical entity and items only; no real object or column
+    /// name is carried.
     /// </summary>
     public static IReadOnlyList<string> Warnings(SourceMap? map, bool isProduction)
     {

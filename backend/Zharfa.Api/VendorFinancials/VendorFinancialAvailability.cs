@@ -111,32 +111,28 @@ public static class VendorFinancialAvailability
             entity => FieldReason(entity.VendorKey, isProduction),
             entity => CancelledReason(entity, isProduction));
 
-        var chequeReason = EntityReason(map.PayableCheque, isProduction,
-            entity => FieldReason(entity.Key, isProduction),
-            entity => FieldReason(entity.Date, isProduction),
-            entity => FieldReason(entity.RemainingAmount, isProduction),
-            entity => FieldReason(entity.VendorKey, isProduction),
-            entity => FieldReason(entity.InstrumentType, isProduction),
-            entity => FieldReason(entity.State, isProduction),
-            entity => CancelledReason(entity, isProduction));
-
-        return First(documentReason, chequeReason);
+        return First(documentReason, ChequeReason(map.PayableCheque, isProduction));
     }
 
     /// <summary>outstandingPayments / outstandingInstruments: a usable cheque source (other mapped outstanding types join it).</summary>
-    private static string? OutstandingReason(SourceMap? map, bool isProduction)
-    {
-        var chequeReason = EntityReason(map?.PayableCheque, isProduction,
+    private static string? OutstandingReason(SourceMap? map, bool isProduction) =>
+        ChequeReason(map?.PayableCheque, isProduction);
+
+    /// <summary>
+    /// A usable payable cheque source. The clear date is optional, but a mapped one must be usable: the sync
+    /// would otherwise store every cheque as never cleared.
+    /// </summary>
+    private static string? ChequeReason(SourceMapEntity? cheque, bool isProduction) =>
+        EntityReason(cheque, isProduction,
             entity => FieldReason(entity.Key, isProduction),
             entity => FieldReason(entity.Date, isProduction),
+            entity => FieldReason(entity.Amount, isProduction),
             entity => FieldReason(entity.RemainingAmount, isProduction),
             entity => FieldReason(entity.VendorKey, isProduction),
             entity => FieldReason(entity.InstrumentType, isProduction),
             entity => FieldReason(entity.State, isProduction),
+            entity => string.IsNullOrWhiteSpace(entity.ClearedAt?.Column) ? null : FieldReason(entity.ClearedAt, isProduction),
             entity => CancelledReason(entity, isProduction));
-
-        return chequeReason;
-    }
 
     /// <summary>payments / paymentHistory: a usable vendorPayment source covering every instrument type the formula includes.</summary>
     private static string? PaymentsReason(SourceMap? map, bool isProduction)
@@ -152,7 +148,7 @@ public static class VendorFinancialAvailability
 
     /// <summary>
     /// A missing optional entity is unmapped; an entity whose object/status is unusable in this data mode is
-    /// unverified; then every field check runs in order.
+    /// unverified; then every field check runs in order, then the filters.
     /// </summary>
     private static string? EntityReason(SourceMapEntity? entity, bool isProduction,
         params System.Func<SourceMapEntity, string?>[] fieldChecks)
@@ -176,8 +172,15 @@ public static class VendorFinancialAvailability
             }
         }
 
-        return null;
+        return FilterReason(entity, isProduction);
     }
+
+    /// <summary>
+    /// Every mapped filter must be usable: the sync skips the whole table otherwise
+    /// (<see cref="VendorFinancialMapping"/>), so its figures would miss those rows.
+    /// </summary>
+    private static string? FilterReason(SourceMapEntity entity, bool isProduction) =>
+        entity.Filter.All(filter => SourceMap.IsStatusUsable(filter.Status, isProduction)) ? null : SourceItemUnverified;
 
     private static string? FieldReason(SourceMapField? field, bool isProduction) =>
         field is null || string.IsNullOrWhiteSpace(field.Column)

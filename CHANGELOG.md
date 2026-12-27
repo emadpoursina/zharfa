@@ -14,6 +14,7 @@
 - On-site preparation: checklist §7.9 (all seven items and the F35 accounting questions) and a gitignored visit runbook covering §7.7, §7.8, the one-month vendor-balance reconcile and §7.9; the on-site exit criteria stay unticked until the visit.
 ### Fixed
 - Vendor financials: a cancelled rule the sync cannot apply (`zeroHeader`) on payable documents, payable cheques or vendor payments now makes the dependent figures «داده در دسترس نیست», with a Data sync warning in production, and the vendor balance now also checks the cancelled rule of payable documents.
+- Vendor financials: an unverified cheque amount, cheque clear date or table filter now makes the dependent figures «داده در دسترس نیست»; before, the sync skipped the table (or stored cheques as never cleared) while the figures stayed visible.
 - Active pharmacies: a sales document without lines (a sale cancelled at the source by deleting its lines) no longer makes its pharmacy active; the figure now needs the sales line table (migration `0014_active_pharmacies_need_lines.sql`).
 - Sales figures: a cancelled rule the sync cannot apply (`zeroHeader`) now makes the sales figures «داده در دسترس نیست», with a Data sync warning in production, instead of counting cancelled documents as active.
 - Data quality: payable documents and vendor payments whose vendor is not in the vendor list are now flagged under «ارتباط‌های ناقص» (rules BR5 and BR6), as payable cheques already were; cancelled rows are excluded and no financial figure changes.

@@ -363,4 +363,80 @@ public class VendorFinancialAvailabilityTests
         });
         AssertOnlyUnavailable(unverified, isProduction: true, VendorFinancialAvailability.SourceItemUnverified, DependentFigures(entity));
     }
+
+    // ---- a figure is never shown while the sync skips its table ----
+
+    [Theory]
+    [InlineData("payableDocument")]
+    [InlineData("payableCheque")]
+    [InlineData("vendorPayment")]
+    public void No_dependent_figure_is_shown_when_an_unusable_item_makes_the_sync_skip_the_table(string entity)
+    {
+        var confirmed = BaseJson.Replace("\"candidate\"", "\"confirmed\"");
+        var items = JsonNode.Parse(confirmed)!["entities"]![entity]!.AsObject()
+            .Where(item => item.Value is JsonObject value && value.ContainsKey("status"))
+            .Select(item => item.Key)
+            .ToList();
+        Assert.NotEmpty(items);
+
+        foreach (var item in items.Append("filter"))
+        {
+            foreach (var status in new[] { "candidate", null })
+            {
+                var root = JsonNode.Parse(confirmed)!.AsObject();
+                var node = root["entities"]![entity]!.AsObject();
+                if (item == "filter")
+                {
+                    node["filter"] = new JsonArray(new JsonObject { ["column"] = "SimType", ["op"] = "Eq", ["value"] = 1, ["status"] = status });
+                }
+                else if (status is null)
+                {
+                    node.Remove(item);
+                }
+                else
+                {
+                    node[item]!["status"] = status;
+                }
+
+                var map = SourceMap.Parse(root.ToJsonString()).Map!;
+                var mapping = new VendorFinancialMapping(map, isProduction: true);
+                var synced = entity switch
+                {
+                    "payableDocument" => mapping.PayableDocument is not null,
+                    "payableCheque" => mapping.PayableCheque is not null,
+                    _ => mapping.VendorPayment is not null,
+                };
+                if (synced)
+                {
+                    continue;
+                }
+
+                var reasons = VendorFinancialAvailability.Evaluate(map, isProduction: true, hasSucceededSync: true);
+                Assert.All(DependentFigures(entity), figure =>
+                    Assert.True(reasons[figure] is not null, $"{figure} is shown although {entity}.{item} ({status ?? "absent"}) skips the table"));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("amount")]
+    [InlineData("clearedAt")]
+    public void An_unverified_cheque_item_blanks_the_cheque_figures_in_production_only(string item)
+    {
+        var root = JsonNode.Parse(BaseJson.Replace("\"candidate\"", "\"confirmed\""))!.AsObject();
+        root["entities"]!["payableCheque"]![item]!["status"] = "candidate";
+        var map = SourceMap.Parse(root.ToJsonString()).Map!;
+
+        AssertOnlyUnavailable(map, isProduction: true, VendorFinancialAvailability.SourceItemUnverified, DependentFigures("payableCheque"));
+        AssertOnlyUnavailable(map, isProduction: false, "", []);
+    }
+
+    [Fact]
+    public void A_cheque_source_without_a_clear_date_keeps_its_figures()
+    {
+        var root = JsonNode.Parse(BaseJson.Replace("\"candidate\"", "\"confirmed\""))!.AsObject();
+        root["entities"]!["payableCheque"]!.AsObject().Remove("clearedAt");
+
+        AssertOnlyUnavailable(SourceMap.Parse(root.ToJsonString()).Map!, isProduction: true, "", []);
+    }
 }

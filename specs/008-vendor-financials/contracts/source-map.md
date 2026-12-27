@@ -22,7 +22,9 @@ Unknown `mix` → map problem `balance-mix-unknown` (sync disabled) **only if** 
 
 Each follows the purchasing entity shape (`object`, `kind`, `hostFiltered: false`, `status`, `key`, `vendorKey`, `date`, `cancelled`, `change`, optional `filter`).
 
-`cancelled` is optional. When present, its rule must be `column` (with `column` and `value`) or `none`, with a usable status. Any other rule, `zeroHeader` included, does not reject the map, but the sync cannot apply it: the figures that read the entity are `source-item-unmapped`, and a confirmed rule shows a Data sync warning in production.
+`cancelled` is optional and read for `payableDocument`, `payableCheque` and `vendorPayment` only (`paymentAllocation` has no cancelled rule). When present, its rule must be `column` (with `column` and `value`) or `none`, with a usable status. Any other rule, `zeroHeader` included, does not reject the map, but the sync cannot apply it: the figures that read the entity are `source-item-unmapped`, and a confirmed rule shows a Data sync warning in production.
+
+An unusable `filter` item on one of these three entities makes the sync skip the table, so its figures are `source-item-unverified`.
 
 Extra fields:
 
@@ -38,7 +40,7 @@ Date = document date (as-of inclusion). Remaining is **signed**.
 - `amount`, `remainingAmount` — amount fields
 - `instrumentType` — `{ "column", "status" }` (cheque type)
 - `state` — `{ "column", "status" }`
-- `clearedAt` — date field (`format` as other dates)
+- `clearedAt` — optional date field (`format` as other dates); when mapped, its status must be usable or the cheque figures are unavailable
 - `number` — cheque reference
 - `filter` — restrict to payable types (simulator may Eq a `SimChqClass` / type list)
 
