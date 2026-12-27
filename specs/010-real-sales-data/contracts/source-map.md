@@ -137,11 +137,10 @@ Notes:
 - The production live allowlist keeps the Release 1 verified objects and gains a Release 2 object
   only after the on-site visit marks every entity the object backs as `confirmed` or `corrected`
   (the entity's own `status`). A single field may stay `candidate`/`unknown` inside a confirmed
-  entity: it is never read, and only the figures that need it are unavailable. Essential fields are
-  the exception: without a usable key, `pageColumn` (when the key is composite), header/document date,
-  line amount, line document link or filter column the whole entity is skipped, so treat it as
-  unconfirmed. The skip shows no Data sync warning, and an unconfirmed `pageColumn` does not make the
-  figures unavailable either: they show wrong totals (for example, net sales without the returns).
+  entity: it is never read, and only the figures that need it are unavailable. The
+  essential items ("Essential items" below) are the exception: without any one of them the whole entity
+  is skipped, so treat it as unconfirmed. The figures that read it are then unavailable, and in
+  production the Data sync page shows a warning.
 - The committed example map/allowlist contains zero real Mabna object or column names.
 
 ### Unconfirmed entities in production
@@ -200,6 +199,8 @@ itself is confirmed.
   shows net sales without the returns.
 - In production the Data sync page shows one warning per skipped entity. For a confirmed entity it lists
   the blocking items by logical name (`salesReturn.pageColumn`), never a real object or column name.
-- This does not reject the map: Release 1 tables and the other sales entities still sync.
+- An item that is mapped but not usable does not reject the map: Release 1 tables and the other sales
+  entities still sync. A composite key with no `pageColumn` at all, or a `salesLine` with no
+  `documentKey`, does reject it (validation rules 4 and 6 above).
 - Any other item may stay `candidate`/`unknown` inside a confirmed entity: it is never read, and only the
   figures that need it are unavailable (data-model.md §4).
