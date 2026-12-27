@@ -55,7 +55,7 @@ Header for both sales invoices and sales returns.
 | `representative_id` | `bigint` NULL → `mabna.sales_representative` | |
 | `doc_date` | `date` NOT NULL | Gregorian, converted at ingestion |
 | `jalali_year` / `jalali_month` / `jalali_day` | `smallint` NOT NULL | month 1..12, day 1..31 |
-| `cancelled` | `boolean` NOT NULL DEFAULT false | From map rule (`column`, `zeroHeader`, `none`) |
+| `cancelled` | `boolean` NOT NULL DEFAULT false | From map rule (`column` or `none`; `zeroHeader` is not applied, see "Ingestion rules") |
 | `doc_discount` | `numeric(24,4)` NOT NULL DEFAULT 0 | ≥ 0; 0 when unmapped |
 | `synced_at` | `timestamptz` NOT NULL | |
 
@@ -124,9 +124,11 @@ Indexes: (`pharmacy_id`), (`issue_date`).
   `sync_log.rows_rejected`, run fails above `Sync__MaxRejectedRows` (default 0).
 - Amounts: `decimal` end to end; positive sign normalized with `amountSign`; direction from
   `doc_type`.
-- Cancelled: map rule `column` (header column equals value), `zeroHeader` (total 0 and no lines),
-  or `none` (source deletes cancelled documents; nothing stored cancelled, deleted rows disappear
-  via key diff).
+- Cancelled: map rule `column` (header column equals value) or `none` (source deletes cancelled
+  documents; nothing stored cancelled, deleted rows disappear via key diff). `zeroHeader` (total 0
+  and no lines) loads but the sync does not apply it, because the map has no header total: every
+  figure that reads the document is unavailable (`source-item-unmapped`) and, once the rule is
+  confirmed, the Data sync page warns in production.
 - Composite keys allowed on all keys as in the Release 1 contract.
 
 ---
@@ -185,7 +187,7 @@ each document's `doc_discount` is allocated across its lines by `DiscountAllocat
 | Discounts | Σ line discounts (+ document discounts under `lineAndDocument`) of invoices and returns |
 | Pre-discount amount | Not displayed; when needed it is computed server-side, invoice-only (invoice gross before discounts + invoice line and document discounts, never return discounts); never derived as `gross + discounts`, which adds return discounts to an invoice-only gross. Never labelled gross sales |
 | VAT (net) | invoice line VAT − return line VAT; invoice/return VAT returned separately |
-| Active pharmacies | Count of distinct pharmacy source keys with ≥1 non-cancelled sales document in the month; unknown bucket excluded |
+| Active pharmacies | Count of distinct pharmacy source keys with ≥1 non-cancelled sales document that has ≥1 line in the month; unknown bucket excluded |
 | Top 5 pharmacies | Top 5 by net sales grouped by pharmacy source key; ties → lowest source key; unknown pharmacy bucket `~unknown` ("نامشخص"); fewer than 5 shown as exist |
 | Top 5 products | Same by product source key; shared product master; unknown product bucket `~unknown` |
 | Comparison | Net sales vs immediately preceding Jalali month; percent null when base is zero; whole comparison unavailable when previous month precedes first synced month |
@@ -204,7 +206,7 @@ SQL functions:
 - `mabna.fn_sales_trend(year, month, months, basis)` — month series with `has_data`.
 - `mabna.fn_top_sales_pharmacies(year, month, limit, basis)` and
   `mabna.fn_top_sales_products(year, month, limit, basis)` — key, name, net, is_unknown.
-- `mabna.fn_active_pharmacies(year, month)`.
+- `mabna.fn_active_pharmacies(year, month)` (redefined in `0014_active_pharmacies_need_lines.sql`).
 - `mabna.fn_first_sales_data_month()` — first month with synced data for comparison/trend
   availability ordering (also derived from release data availability).
 - `mabna.fn_sync_fingerprint()` extended with one `UNION ALL` branch per new table hashing
@@ -225,7 +227,7 @@ with an `unavailable` entry: reason codes reuse `no-successful-sync`, `source-it
 | VAT | `salesInvoice` (entity, key, page column\*, date, filter, cancelled), `salesReturn` (same), `salesLine` (entity, key, page column\*, documentKey, grossAmount, vat); a line without a usable grossAmount is never synced; does not depend on the discount basis |
 | Comparison | Net sales + previous-month data exists |
 | Trend | Net sales + month ordering; unavailable months reported per point |
-| Active pharmacies | Sales documents (entity, key, page column\*, date, filter, cancelled) + document `pharmacyKey` + `pharmacy` entity/key/page column\*/filter (name not needed) |
+| Active pharmacies | Sales documents (entity, key, page column\*, date, filter, cancelled) + `salesLine` (entity, key, page column\*, documentKey, grossAmount) + document `pharmacyKey` + `pharmacy` entity/key/page column\*/filter (name not needed) |
 | Top pharmacies | Net sales + `pharmacy` entity/key/page column\*/filter/name + document `pharmacyKey` |
 | Top products | Net sales + `productMaster.shared` usable (or separate `salesProduct` entity/key/name) + `product` entity/key/name (shared master) + `salesLine.productKey` |
 

@@ -244,8 +244,8 @@ public class SalesMappingTests
             ("SimDocNo", 1002), ("SimPharmacyId", 9), ("SimDocDate", "14040101"), ("SimIsCancelled", 1)));
         Assert.False(none.Record!.Cancelled);
 
-        // zeroHeader is a valid map rule the sync cannot confirm (like purchases): the header
-        // carries no cancel column, so the row is stored as not cancelled.
+        // zeroHeader loads, but the sync cannot apply it: the row is stored as not cancelled, so
+        // SalesMetricAvailability makes the document figures unavailable and the Data sync page warns.
         var zero = new SalesRowMapper(Mapping(root =>
             root["entities"]!["salesReturn"]!["cancelled"] = new JsonObject { ["rule"] = "zeroHeader", ["status"] = "candidate" }));
         var zeroHeader = zero.MapReturn(Row(

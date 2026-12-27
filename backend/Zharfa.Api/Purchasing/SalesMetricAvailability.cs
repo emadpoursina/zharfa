@@ -121,7 +121,8 @@ public static class SalesMetricAvailability
             lineReason,
             FieldReason(map?.SalesLine?.Vat, isProduction));
 
-        // Active pharmacies: the documents' pharmacy link + a readable pharmacy master (name not needed).
+        // Active pharmacies: the documents' pharmacy link + readable lines (a document without lines does
+        // not count) + a readable pharmacy master (name not needed).
         var pharmacyKeyReason = First(
             FieldReason(map?.SalesInvoice?.PharmacyKey, isProduction),
             FieldReason(map?.SalesReturn?.PharmacyKey, isProduction));
@@ -131,6 +132,7 @@ public static class SalesMetricAvailability
         var activePharmaciesReason = First(
             invoiceHeaderReason,
             returnHeaderReason,
+            lineReason,
             pharmacyKeyReason,
             pharmacyEntityReason);
 
@@ -211,31 +213,14 @@ public static class SalesMetricAvailability
         Reason(field is { HasColumns: true } ? "mapped" : null, field?.Status, isProduction);
 
     /// <summary>
-    /// The cancelled rule (column with a column and value, zeroHeader, or none when the source
-    /// deletes cancelled documents) must be mapped and usable on the header; otherwise cancelled
-    /// documents cannot be excluded.
+    /// The cancelled rule must be one the sync applies (column with a column and value, or none when the
+    /// source deletes cancelled documents) and usable on the header; otherwise cancelled documents
+    /// cannot be excluded. <c>zeroHeader</c> is not applied by the sync, so it reads unmapped.
     /// </summary>
     private static string? CancelledReason(SourceMapEntity? entity, bool isProduction)
     {
         var cancelled = entity?.Cancelled;
-        if (cancelled is null)
-        {
-            return SourceItemUnmapped;
-        }
-
-        var rule = cancelled.Rule?.Trim();
-        if (cancelled.IsNone)
-        {
-            // Nothing to map: the source has no cancelled documents, only deleted ones.
-        }
-        else if (string.Equals(rule, "column", System.StringComparison.OrdinalIgnoreCase))
-        {
-            if (string.IsNullOrWhiteSpace(cancelled.Column) || cancelled.Value is null)
-            {
-                return SourceItemUnmapped;
-            }
-        }
-        else if (!string.Equals(rule, "zeroHeader", System.StringComparison.OrdinalIgnoreCase))
+        if (cancelled is null || !cancelled.IsApplicable)
         {
             return SourceItemUnmapped;
         }

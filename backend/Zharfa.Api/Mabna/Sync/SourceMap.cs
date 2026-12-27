@@ -70,7 +70,7 @@ public sealed class SourceMapCancelledField
     /// <summary>Rule <c>column</c>: the header column equals <see cref="Value"/>.</summary>
     public const string RuleColumn = "column";
 
-    /// <summary>Rule <c>zeroHeader</c>: header total = 0 and no lines (not implemented by the sync).</summary>
+    /// <summary>Rule <c>zeroHeader</c>: header total = 0 and no lines. No sync applies it (the map has no header total).</summary>
     public const string RuleZeroHeader = "zeroHeader";
 
     /// <summary>
@@ -91,6 +91,20 @@ public sealed class SourceMapCancelledField
     public object? Value { get; set; }
 
     public string? Status { get; set; }
+
+    /// <summary>True when the rule is <see cref="RuleColumn"/> (case-insensitive, trimmed) with a valid column and a value.</summary>
+    public bool IsColumnRule =>
+        string.Equals(Rule?.Trim(), RuleColumn, StringComparison.OrdinalIgnoreCase) &&
+        MabnaObjectPolicy.IsValidIdentifier(Column) &&
+        Value is not null;
+
+    /// <summary>
+    /// True when the sales sync can apply the rule: a complete <see cref="RuleColumn"/> rule, or
+    /// <see cref="RuleNone"/>. Any other rule (<see cref="RuleZeroHeader"/> included) would store cancelled
+    /// documents as active. Shared by <see cref="SalesMapping"/>, the sales figures' availability and the
+    /// Data sync warnings. The status is checked separately.
+    /// </summary>
+    public bool IsApplicable => IsNone || IsColumnRule;
 }
 
 public sealed class SourceMapFilterField
