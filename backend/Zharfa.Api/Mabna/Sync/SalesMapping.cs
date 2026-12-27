@@ -456,15 +456,12 @@ public sealed class SalesMapping
     /// <summary>The cancelled rule, when it is usable and the sync can apply it (rule <c>column</c> with a value).</summary>
     private static (string Column, object? Value)? CancelledRule(SourceMapCancelledField? cancelled, bool isProduction)
     {
-        if (cancelled is null || !SourceMap.IsUsable(cancelled, isProduction) ||
-            !string.Equals(cancelled.Rule, SourceMapCancelledField.RuleColumn, StringComparison.Ordinal) ||
-            !MabnaObjectPolicy.IsValidIdentifier(cancelled.Column) ||
-            cancelled.Value is null)
+        if (cancelled is null || !SourceMap.IsUsable(cancelled, isProduction) || !cancelled.IsColumnRule)
         {
             return null;
         }
 
-        return ((string)cancelled.Column, (object?)cancelled.Value);
+        return (cancelled.Column!, cancelled.Value);
     }
 
     private static ChangeMarker BuildChange(SourceMapEntity entity)

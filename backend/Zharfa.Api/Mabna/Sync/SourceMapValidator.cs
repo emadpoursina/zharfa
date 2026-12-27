@@ -483,7 +483,8 @@ public static class SourceMapValidator
 /// demonstration stand-ins, never real objects.</item>
 /// <item><b>Warning:</b> a Release 2 entity that is mapped but <c>candidate</c>/<c>unknown</c> in
 /// production, or confirmed with an unusable essential item (<see cref="SalesEntityRequirements"/>), is never read (its source resolves to null and the run skips its table); the Data sync
-/// page surfaces one warning per skipped entity so the missing table counts are explained.</item>
+/// page surfaces one warning per skipped entity so the missing table counts are explained. A verified
+/// cancelled rule the sync cannot apply (<see cref="SourceMapCancelledField.IsApplicable"/>) also warns.</item>
 /// </list>
 /// Demo/simulator mode is untouched: it keeps using the committed <c>Sim*</c> example map/allowlist.
 /// </summary>
@@ -561,6 +562,15 @@ public static class SourceMapProductionGate
                 warnings.Add(
                     $"نهاد {entityName} تأیید شده است، اما موارد ضروری آن در حالت production تأیید نشده یا ستون ندارند ({string.Join("، ", items)})؛ این نهاد خوانده نمی‌شود، جدول آن همگام نمی‌شود و شکل‌های وابسته «داده در دسترس نیست» را نشان می‌دهند. " +
                     $"Entity {entityName} is verified, but essential items are not verified for production or have no column ({string.Join(", ", items)}); it is never read, its table stays unsynced and the dependent figures show \"data unavailable\".");
+                continue;
+            }
+
+            // The table is synced, but the sync cannot tell its cancelled documents apart.
+            if (entity.Cancelled is { IsApplicable: false } cancelled && SourceMap.IsStatusUsable(cancelled.Status, isProduction))
+            {
+                warnings.Add(
+                    $"قاعده {entityName}.cancelled تأیید شده است، اما همگام‌سازی نمی‌تواند آن را اعمال کند (فقط rule=column با ستون و مقدار، یا rule=none)؛ اسناد لغوشده جدا نمی‌شوند و شکل‌های وابسته «داده در دسترس نیست» را نشان می‌دهند. " +
+                    $"The verified rule {entityName}.cancelled cannot be applied by the sync (only rule=column with a column and value, or rule=none); cancelled documents are not separated and the dependent figures show \"data unavailable\".");
             }
         }
 

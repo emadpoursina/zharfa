@@ -41,8 +41,8 @@ design. No real Mabna object, column, code, row or amount appears here.
   - Comparison: net sales availability + previous-month data.
   - Trend: net sales availability over each month; months before the first synced month are
     `unavailable`, not zero.
-  - Active pharmacies: sales document availability + the document's `pharmacyKey` + `pharmacy`
-    entity/key (name not needed).
+  - Active pharmacies: sales document availability + a readable `salesLine` + the document's
+    `pharmacyKey` + `pharmacy` entity/key (name not needed).
   - Top pharmacies: net sales availability + `pharmacy` entity/key/name + the document's
     pharmacy link.
   - Top products: net sales availability + `productMaster.shared` usable (or mapped separate
@@ -159,7 +159,7 @@ design. No real Mabna object, column, code, row or amount appears here.
   - Discounts = line discounts (+ document discounts under `lineAndDocument`); VAT = invoice VAT
     − return VAT (net VAT), with invoice and return VAT returned separately by the API/CLI.
   - Active pharmacies = distinct pharmacies (by source key) with at least one non-cancelled sales
-    document (invoice or return) in the month; the unknown-pharmacy bucket is not counted.
+    document (invoice or return) that has at least one line in the month; the unknown-pharmacy bucket is not counted.
   - Top 5 pharmacies/products = grouped by source key by net sales descending; ties break by
     lowest source key; lines with no key or key missing from the master form one "نامشخص"
     (`~unknown`) bucket included in totals.

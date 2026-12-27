@@ -313,7 +313,7 @@ function SalesSection({ sales, month }: { sales: SalesOverview; month: string })
           <p className="text-2xl font-bold text-gray-900 tabular-nums">
             {sales.activePharmacies === null ? UNAVAILABLE_TEXT : faNum(sales.activePharmacies)}
           </p>
-          <p className="text-xs text-gray-500">داروخانه‌هایی که در این ماه حداقل یک سند فروش یا برگشت داشته‌اند.</p>
+          <p className="text-xs text-gray-500">داروخانه‌هایی که در این ماه حداقل یک سند فروش یا برگشت دارای ردیف کالا داشته‌اند.</p>
         </section>
       </div>
 

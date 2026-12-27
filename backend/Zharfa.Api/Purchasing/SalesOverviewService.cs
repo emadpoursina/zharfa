@@ -53,7 +53,7 @@ public sealed record SalesOverviewResult(
 
 /// <summary>
 /// Builds the sales section of the Overview (FR-021..FR-023) from the server-side functions in
-/// <c>db/migrations/0013_sales_kpis.sql</c>. Every figure follows the single definitions in
+/// <c>db/migrations/0013_sales_kpis.sql</c> (active pharmacies: <c>0014</c>). Every figure follows the single definitions in
 /// <c>docs/metrics/sales.md</c>; the same functions feed <c>reconcile sales</c>, so the Overview net
 /// equals the reconciled net. A figure whose source items are unavailable
 /// (<see cref="SalesMetricAvailability"/>) is returned as null with its reason and its query is not

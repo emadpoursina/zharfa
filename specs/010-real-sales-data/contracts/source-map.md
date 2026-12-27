@@ -128,6 +128,10 @@ Notes:
 - All Release 1 validation rules still apply to each entity: identifier policy, hard exclusions,
   allowlist membership, filter op/value, date format, change strategy, composite key/page column
   rules, amount sign, cancelled rule.
+- `cancelled.rule` for the sales and receivable entities is `column` (with `column` and `value`) or
+  `none`. Any other rule, `zeroHeader` included, does not reject the map, but the sync cannot apply it:
+  the table is still synced, the sales figures that read the document are unavailable
+  (`source-item-unmapped`) and a confirmed rule shows a Data sync warning in production.
 
 ## Allowlist (production vs simulator/demo)
 

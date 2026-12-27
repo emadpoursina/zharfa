@@ -425,7 +425,7 @@ public class SalesMetricAvailabilityTests
     private static string[] DependentFigures(string entity) => entity switch
     {
         "salesInvoice" or "salesReturn" => SalesMetricAvailability.AllFigures,
-        "salesLine" => [.. NetFamily, SalesMetricAvailability.FigureVat],
+        "salesLine" => SalesMetricAvailability.AllFigures,
         "pharmacy" => [SalesMetricAvailability.FigureActivePharmacies, SalesMetricAvailability.FigureTopPharmacies],
         _ => [],
     };
@@ -556,7 +556,6 @@ public class SalesMetricAvailabilityTests
         Assert.Null(new SalesMapping(map, isProduction: true).SalesLine);
         var reasons = Evaluate(map, isProduction: true);
         Unavailable(reasons, SalesMetricAvailability.SourceItemUnmapped, DependentFigures("salesLine"));
-        Available(reasons, SalesMetricAvailability.FigureActivePharmacies);
         Assert.Contains("salesLine.key", Assert.Single(SourceMapProductionGate.Warnings(map, isProduction: true)));
     }
 
@@ -591,5 +590,66 @@ public class SalesMetricAvailabilityTests
         Assert.Single(SourceMapProductionGate.Warnings(map, isProduction: true));
         Assert.Empty(SourceMapProductionGate.Warnings(map, isProduction: false));
         Assert.All(Evaluate(map, isProduction: false), kv => Assert.Null(kv.Value));
+    }
+
+    // ---- cancelled rule: only a rule the sync applies keeps the figures available ----
+
+    [Theory]
+    [InlineData("salesInvoice", "zeroHeader", true)]
+    [InlineData("salesInvoice", "zeroHeader", false)]
+    [InlineData("salesReturn", "zeroHeader", true)]
+    [InlineData("salesReturn", "ZeroHeader", true)]
+    [InlineData("salesInvoice", "flagInAnotherTable", true)]
+    [InlineData("salesInvoice", "column", true)] // no column or value
+    public void A_cancelled_rule_the_sync_cannot_apply_blanks_the_document_figures_and_warns(
+        string entity, string rule, bool isProduction)
+    {
+        var map = Map("confirmed", root =>
+            Entity(root, entity)["cancelled"] = new JsonObject { ["rule"] = rule, ["status"] = "confirmed" });
+
+        AssertValidatorAccepts(map);
+        Unavailable(Evaluate(map, isProduction), SalesMetricAvailability.SourceItemUnmapped, SalesMetricAvailability.AllFigures);
+
+        var warnings = SourceMapProductionGate.Warnings(map, isProduction);
+        if (isProduction)
+        {
+            var warning = Assert.Single(warnings);
+            Assert.Contains($"{entity}.cancelled", warning);
+            Assert.DoesNotContain("Sim", warning);
+        }
+        else
+        {
+            Assert.Empty(warnings);
+        }
+    }
+
+    [Theory]
+    [InlineData("column")]
+    [InlineData("Column")]
+    [InlineData(" column ")]
+    public void A_column_cancelled_rule_is_read_by_the_sync_whenever_the_figures_are_available(string rule)
+    {
+        var map = Map("confirmed", root =>
+            Entity(root, "salesInvoice")["cancelled"] = new JsonObject
+            {
+                ["rule"] = rule, ["column"] = "SimIsCancelled", ["value"] = 1, ["status"] = "confirmed",
+            });
+
+        Available(Evaluate(map, isProduction: true), SalesMetricAvailability.AllFigures);
+        Assert.Empty(SourceMapProductionGate.Warnings(map, isProduction: true));
+        Assert.Equal("SimIsCancelled", new SalesMapping(map, isProduction: true).SalesInvoice!.CancelledColumn);
+    }
+
+    [Fact]
+    public void A_none_cancelled_rule_stays_available_without_a_warning()
+    {
+        var map = Map("confirmed", root =>
+        {
+            Entity(root, "salesInvoice")["cancelled"] = new JsonObject { ["rule"] = "none", ["status"] = "confirmed" };
+            Entity(root, "salesReturn")["cancelled"] = new JsonObject { ["rule"] = "none", ["status"] = "confirmed" };
+        });
+
+        Available(Evaluate(map, isProduction: true), SalesMetricAvailability.AllFigures);
+        Assert.Empty(SourceMapProductionGate.Warnings(map, isProduction: true));
     }
 }

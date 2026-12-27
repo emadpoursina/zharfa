@@ -2,6 +2,7 @@
 
 **Scope**: Release 2, Phase 8 (`zharfa-prd.md` v4.0, F35 AC1/AC4/AC5 for net sales only, F34; `specs/010-real-sales-data`).
 **Single source**: each metric has exactly one definition here. The SQL in `db/migrations/0013_sales_kpis.sql`
+and, for active pharmacies, `0014_active_pharmacies_need_lines.sql`
 (`mabna.fn_sales_lines`, `mabna.fn_sales_totals`, `mabna.fn_first_sales_data_month`, `mabna.fn_active_pharmacies`,
 `mabna.fn_top_sales_pharmacies`, `mabna.fn_top_sales_products`, `mabna.fn_sales_trend`) and the independent C#
 recomputation in `backend/Zharfa.Api/Purchasing/SalesSourceTotalsCalculator.cs` (reusing `DiscountAllocator.cs`)
@@ -28,7 +29,8 @@ update the map's `salesDiscountBasis`, this document and the reconciliation basi
 - **Cancelled documents**: excluded from every figure. The cancelled rule is a header column + value
   (`rule: column`) or `rule: none` when the source deletes cancelled documents (real Mabna cancels a sale by
   deleting its lines and zeroing the header, so an itemless header contributes nothing; a deleted document
-  disappears from the copy on the next sync).
+  disappears from the copy on the next sync). The sync cannot apply any other rule, `zeroHeader` included: the
+  sales figures are then «داده در دسترس نیست».
 - **Pharmacy filter**: on the document header (`pharmacy_source_key`). A document with no pharmacy, or a key
   missing from the pharmacy master, is counted in the company totals under the unknown bucket «نامشخص».
 - **Product filter**: on the line (`product_source_key`), applied after the document-discount allocation.
@@ -87,7 +89,8 @@ The VAT column is a mapped source item: when it is unmapped (`salesLine.vat` unk
 «داده در دسترس نیست» rather than zero. VAT does not depend on the discount basis.
 
 **Active pharmacies** = count of distinct pharmacy source keys with ≥1 non-cancelled sales document (invoice or
-return) in the month. A key missing from the pharmacy master still counts; a document with no pharmacy key
+return) that has ≥1 line, in the month. A document without lines (for example a sale cancelled by deleting its lines
+and zeroing the header) does not count. The figure therefore needs the sales line table. A key missing from the pharmacy master still counts; a document with no pharmacy key
 (the unknown bucket) does not.
 
 **Top 5 pharmacies** / **Top 5 products** = net sales grouped by the pharmacy (document header) or product (line),
