@@ -20,7 +20,11 @@ Unknown `mix` → map problem `balance-mix-unknown` (sync disabled) **only if** 
 
 ## Additional `entities`
 
-Each follows the purchasing entity shape (`object`, `kind`, `hostFiltered: false`, `status`, `key`, `vendorKey`, `date`, `cancelled`, `change`, optional `filter`). Extra fields:
+Each follows the purchasing entity shape (`object`, `kind`, `hostFiltered: false`, `status`, `key`, `vendorKey`, `date`, `cancelled`, `change`, optional `filter`).
+
+`cancelled` is optional. When present, its rule must be `column` (with `column` and `value`) or `none`, with a usable status. Any other rule, `zeroHeader` included, does not reject the map, but the sync cannot apply it: the figures that read the entity are `source-item-unmapped`, and a confirmed rule shows a Data sync warning in production.
+
+Extra fields:
 
 ### `payableDocument`
 

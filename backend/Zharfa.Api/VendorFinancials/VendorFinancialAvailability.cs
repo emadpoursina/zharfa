@@ -108,7 +108,8 @@ public static class VendorFinancialAvailability
             entity => FieldReason(entity.Key, isProduction),
             entity => FieldReason(entity.Date, isProduction),
             entity => FieldReason(entity.RemainingAmount, isProduction),
-            entity => FieldReason(entity.VendorKey, isProduction));
+            entity => FieldReason(entity.VendorKey, isProduction),
+            entity => CancelledReason(entity, isProduction));
 
         var chequeReason = EntityReason(map.PayableCheque, isProduction,
             entity => FieldReason(entity.Key, isProduction),
@@ -185,7 +186,8 @@ public static class VendorFinancialAvailability
 
     /// <summary>
     /// The cancelled rule is optional for the financial entities: absent means the source has no cancellation
-    /// marker (rows are stored as not cancelled); a rule that is present must be mapped and usable, otherwise
+    /// marker (rows are stored as not cancelled); a rule that is present must be one the sync applies
+    /// (<see cref="SourceMapCancelledField.IsApplicable"/>, so not <c>zeroHeader</c>) and usable, otherwise
     /// cancelled rows cannot be excluded.
     /// </summary>
     private static string? CancelledReason(SourceMapEntity entity, bool isProduction)
@@ -196,19 +198,7 @@ public static class VendorFinancialAvailability
             return null;
         }
 
-        var rule = cancelled.Rule?.Trim();
-        if (cancelled.IsNone)
-        {
-            // The source deletes cancelled rows: nothing to map (rows are stored as not cancelled).
-        }
-        else if (string.Equals(rule, "column", System.StringComparison.OrdinalIgnoreCase))
-        {
-            if (string.IsNullOrWhiteSpace(cancelled.Column) || cancelled.Value is null)
-            {
-                return SourceItemUnmapped;
-            }
-        }
-        else if (!string.Equals(rule, "zeroHeader", System.StringComparison.OrdinalIgnoreCase))
+        if (!cancelled.IsApplicable)
         {
             return SourceItemUnmapped;
         }

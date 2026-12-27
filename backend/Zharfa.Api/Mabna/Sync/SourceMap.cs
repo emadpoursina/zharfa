@@ -99,10 +99,10 @@ public sealed class SourceMapCancelledField
         Value is not null;
 
     /// <summary>
-    /// True when the sales sync can apply the rule: a complete <see cref="RuleColumn"/> rule, or
+    /// True when the sales and vendor-financial sync can apply the rule: a complete <see cref="RuleColumn"/> rule, or
     /// <see cref="RuleNone"/>. Any other rule (<see cref="RuleZeroHeader"/> included) would store cancelled
-    /// documents as active. Shared by <see cref="SalesMapping"/>, the sales figures' availability and the
-    /// Data sync warnings. The status is checked separately.
+    /// documents as active. Shared by <see cref="SalesMapping"/>, <see cref="VendorFinancialMapping"/>, the
+    /// figures' availability and the Data sync warnings. The status is checked separately.
     /// </summary>
     public bool IsApplicable => IsNone || IsColumnRule;
 }

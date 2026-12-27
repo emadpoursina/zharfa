@@ -235,7 +235,7 @@ export function DataSync() {
 
         {source && (source.mapWarnings?.length ?? 0) > 0 && (
           <div role="note" className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2">
-            <p className="font-medium">هشدارهای نقشه منبع فروش:</p>
+            <p className="font-medium">هشدارهای نقشه منبع:</p>
             <ul className="list-disc pr-5 space-y-1">
               {(source.mapWarnings ?? []).map((warning) => (
                 <li key={warning}>{warning}</li>

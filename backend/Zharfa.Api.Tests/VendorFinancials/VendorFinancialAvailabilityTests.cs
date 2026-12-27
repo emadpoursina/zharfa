@@ -271,4 +271,96 @@ public class VendorFinancialAvailabilityTests
         Assert.Equal(VendorFinancialAvailability.SourceItemUnverified, reasons["outstandingPayments"]);
         Assert.Null(reasons["payments"]);
     }
+
+    // ---- cancelled rule: only a rule the sync applies keeps the figures available ----
+
+    private static string[] DependentFigures(string entity) => entity switch
+    {
+        "payableDocument" => ["vendorBalance"],
+        "payableCheque" => ["vendorBalance", "outstandingPayments", "outstandingInstruments"],
+        "vendorPayment" => ["payments", "paymentHistory", "purchasesMinusPayments"],
+        _ => throw new System.ArgumentOutOfRangeException(nameof(entity)),
+    };
+
+    /// <summary>Every item confirmed, then the given cancelled rule on one entity.</summary>
+    private static SourceMap ConfirmedMap(string entity, JsonObject cancelled)
+    {
+        var root = JsonNode.Parse(BaseJson.Replace("\"candidate\"", "\"confirmed\""))!.AsObject();
+        root["entities"]![entity]!["cancelled"] = cancelled;
+        var result = SourceMap.Parse(root.ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        return result.Map!;
+    }
+
+    private static void AssertOnlyUnavailable(SourceMap map, bool isProduction, string reason, string[] unavailable)
+    {
+        var reasons = VendorFinancialAvailability.Evaluate(map, isProduction, hasSucceededSync: true);
+        foreach (var figure in AllFigures)
+        {
+            Assert.Equal(unavailable.Contains(figure) ? reason : null, reasons[figure]);
+        }
+    }
+
+    private static string? SyncedCancelledColumn(SourceMap map, string entity)
+    {
+        var mapping = new VendorFinancialMapping(map, isProduction: true);
+        return entity switch
+        {
+            "payableDocument" => mapping.PayableDocument!.CancelledColumn,
+            "payableCheque" => mapping.PayableCheque!.CancelledColumn,
+            _ => mapping.VendorPayment!.CancelledColumn,
+        };
+    }
+
+    [Theory]
+    [InlineData("payableDocument", "zeroHeader")]
+    [InlineData("payableCheque", "zeroHeader")]
+    [InlineData("vendorPayment", "zeroHeader")]
+    [InlineData("payableDocument", "column")] // no column or value
+    public void A_cancelled_rule_the_sync_cannot_apply_blanks_the_dependent_figures_and_warns(string entity, string rule)
+    {
+        var map = ConfirmedMap(entity, new JsonObject { ["rule"] = rule, ["status"] = "confirmed" });
+
+        AssertOnlyUnavailable(map, isProduction: true, VendorFinancialAvailability.SourceItemUnmapped, DependentFigures(entity));
+        AssertOnlyUnavailable(map, isProduction: false, VendorFinancialAvailability.SourceItemUnmapped, DependentFigures(entity));
+
+        var warning = Assert.Single(SourceMapProductionGate.Warnings(map, isProduction: true));
+        Assert.Contains($"{entity}.cancelled", warning);
+        Assert.DoesNotContain("Sim", warning);
+        Assert.Empty(SourceMapProductionGate.Warnings(map, isProduction: false));
+    }
+
+    [Theory]
+    [InlineData("payableDocument", "column")]
+    [InlineData("payableDocument", "Column")]
+    [InlineData("payableCheque", "Column")]
+    [InlineData("vendorPayment", "Column")]
+    public void A_column_cancelled_rule_is_read_by_the_sync_whenever_the_figures_are_available(string entity, string rule)
+    {
+        var map = ConfirmedMap(entity, new JsonObject
+        {
+            ["rule"] = rule, ["column"] = "IsCanceled", ["value"] = 1, ["status"] = "confirmed",
+        });
+
+        AssertOnlyUnavailable(map, isProduction: true, "", []);
+        Assert.Equal("IsCanceled", SyncedCancelledColumn(map, entity));
+        Assert.Empty(SourceMapProductionGate.Warnings(map, isProduction: true));
+    }
+
+    [Theory]
+    [InlineData("payableDocument")]
+    [InlineData("payableCheque")]
+    [InlineData("vendorPayment")]
+    public void A_none_cancelled_rule_is_available_and_an_unverified_rule_is_not(string entity)
+    {
+        var none = ConfirmedMap(entity, new JsonObject { ["rule"] = "none", ["status"] = "confirmed" });
+        AssertOnlyUnavailable(none, isProduction: true, "", []);
+        Assert.Empty(SourceMapProductionGate.Warnings(none, isProduction: true));
+
+        var unverified = ConfirmedMap(entity, new JsonObject
+        {
+            ["rule"] = "column", ["column"] = "IsCanceled", ["value"] = 1, ["status"] = "candidate",
+        });
+        AssertOnlyUnavailable(unverified, isProduction: true, VendorFinancialAvailability.SourceItemUnverified, DependentFigures(entity));
+    }
 }
