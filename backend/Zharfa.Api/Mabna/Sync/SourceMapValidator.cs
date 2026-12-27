@@ -483,8 +483,9 @@ public static class SourceMapValidator
 /// demonstration stand-ins, never real objects.</item>
 /// <item><b>Warning:</b> a Release 2 entity that is mapped but <c>candidate</c>/<c>unknown</c> in
 /// production, or confirmed with an unusable essential item (<see cref="SalesEntityRequirements"/>), is never read (its source resolves to null and the run skips its table); the Data sync
-/// page surfaces one warning per skipped entity so the missing table counts are explained. A verified
-/// cancelled rule the sync cannot apply (<see cref="SourceMapCancelledField.IsApplicable"/>) also warns.</item>
+/// page surfaces one warning per skipped entity so the missing table counts are explained.</item>
+/// <item><b>Warning:</b> a sales or vendor-financial entity whose verified cancelled rule the sync cannot
+/// apply (<see cref="SourceMapCancelledField.IsApplicable"/>); its table is still read.</item>
 /// </list>
 /// Demo/simulator mode is untouched: it keeps using the committed <c>Sim*</c> example map/allowlist.
 /// </summary>
@@ -528,9 +529,11 @@ public static class SourceMapProductionGate
     /// <summary>
     /// Warnings for a production map: one per Release 2 entity that is mapped but unusable in
     /// production (candidate/unknown, or confirmed while an essential item such as the key or the page
-    /// column of a composite key is not usable), plus one for an unusable top-level sales item. The entity is
-    /// skipped — never read — and its figures read «داده در دسترس نیست». Messages name the logical
-    /// entity and items only; no real object or column name is carried.
+    /// column of a composite key is not usable; the entity is skipped, never read), one per sales or
+    /// vendor-financial entity whose verified cancelled rule the sync cannot apply (the entity is still
+    /// read), plus one for an unusable top-level sales item. In every case the dependent figures read
+    /// «داده در دسترس نیست». Messages name the logical entity and items only; no real object or column
+    /// name is carried.
     /// </summary>
     public static IReadOnlyList<string> Warnings(SourceMap? map, bool isProduction)
     {
@@ -565,12 +568,15 @@ public static class SourceMapProductionGate
                 continue;
             }
 
-            // The table is synced, but the sync cannot tell its cancelled documents apart.
-            if (entity.Cancelled is { IsApplicable: false } cancelled && SourceMap.IsStatusUsable(cancelled.Status, isProduction))
+            AddCancelledRuleWarning(warnings, entityName, entity, isProduction);
+        }
+
+        // Vendor financials (Release 1): only the cancelled rule warns; other unusable items just read unavailable.
+        foreach (var (entityName, entity) in VendorFinancialEntities(map))
+        {
+            if (entity is not null && !string.IsNullOrWhiteSpace(entity.Object) && SourceMap.IsStatusUsable(entity.Status, isProduction))
             {
-                warnings.Add(
-                    $"قاعده {entityName}.cancelled تأیید شده است، اما همگام‌سازی نمی‌تواند آن را اعمال کند (فقط rule=column با ستون و مقدار، یا rule=none)؛ اسناد لغوشده جدا نمی‌شوند و شکل‌های وابسته «داده در دسترس نیست» را نشان می‌دهند. " +
-                    $"The verified rule {entityName}.cancelled cannot be applied by the sync (only rule=column with a column and value, or rule=none); cancelled documents are not separated and the dependent figures show \"data unavailable\".");
+                AddCancelledRuleWarning(warnings, entityName, entity, isProduction);
             }
         }
 
@@ -583,6 +589,29 @@ public static class SourceMapProductionGate
         }
 
         return warnings;
+    }
+
+    /// <summary>
+    /// Warns about a verified cancelled rule the sync cannot apply: the table is synced, but its cancelled
+    /// documents cannot be told apart, so the dependent figures are unavailable.
+    /// </summary>
+    private static void AddCancelledRuleWarning(List<string> warnings, string entityName, SourceMapEntity entity, bool isProduction)
+    {
+        if (entity.Cancelled is not { IsApplicable: false } cancelled || !SourceMap.IsStatusUsable(cancelled.Status, isProduction))
+        {
+            return;
+        }
+
+        warnings.Add(
+            $"قاعده {entityName}.cancelled تأیید شده است، اما همگام‌سازی نمی‌تواند آن را اعمال کند (فقط rule=column با ستون و مقدار، یا rule=none)؛ اسناد لغوشده جدا نمی‌شوند و شکل‌های وابسته «داده در دسترس نیست» را نشان می‌دهند. " +
+            $"The verified rule {entityName}.cancelled cannot be applied by the sync (only rule=column with a column and value, or rule=none); cancelled documents are not separated and the dependent figures show \"data unavailable\".");
+    }
+
+    private static IEnumerable<(string Name, SourceMapEntity? Entity)> VendorFinancialEntities(SourceMap map)
+    {
+        yield return ("payableDocument", map.PayableDocument);
+        yield return ("payableCheque", map.PayableCheque);
+        yield return ("vendorPayment", map.VendorPayment);
     }
 
     private static IEnumerable<(string Name, SourceMapEntity? Entity)> AllEntities(SourceMap map)

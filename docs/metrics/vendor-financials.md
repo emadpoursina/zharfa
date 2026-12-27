@@ -22,7 +22,12 @@ the Excel exports, saved reports, the AI tools (`VendorFinancialAnalystTools`), 
   Balance and outstanding are evaluated *as of* that date; payments are evaluated *inside* the period.
 - **Signed balance**: positive = the company owes the vendor; negative = credit in the vendor's favour. Never floored
   at zero. Never called profit.
-- **Cancelled rows**: excluded from every figure (the mapped on-site cancelled rule).
+- **Cancelled rows**: excluded from every figure (the mapped on-site cancelled rule). The sync applies `column` (with a
+  column and value) and `none`; with any other rule, `zeroHeader` included, the dependent figures are «داده در دسترس
+  نیست» (`source-item-unmapped`) and a confirmed rule shows a Data sync warning in production. An absent rule means the
+  source has no cancelled marker.
+- **Every item the sync needs is checked**: an unusable cheque `amount`, mapped cheque `clearedAt`, or table `filter`
+  makes the figures that read the table «داده در دسترس نیست»; they never show a total without the skipped rows.
 - **Unverified sources**: production reporting treats `candidate` and `unknown` as unusable
   (`formula-unconfirmed` / `source-item-unverified` → «داده در دسترس نیست»); demo/simulator installs may use
   `candidate`. Zero qualifying rows with a **usable** formula is `"0.0000"`, never "data unavailable".

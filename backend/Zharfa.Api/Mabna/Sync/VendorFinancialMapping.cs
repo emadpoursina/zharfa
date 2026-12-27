@@ -309,11 +309,7 @@ public sealed class VendorFinancialMapping
     private (string? Column, object? Value) UsableCancelled(SourceMapEntity entity)
     {
         var cancelled = entity.Cancelled;
-        if (cancelled is null ||
-            !SourceMap.IsUsable(cancelled, IsProduction) ||
-            !string.Equals(cancelled.Rule, "column", StringComparison.Ordinal) ||
-            !MabnaObjectPolicy.IsValidIdentifier(cancelled.Column) ||
-            cancelled.Value is null)
+        if (cancelled is null || !SourceMap.IsUsable(cancelled, IsProduction) || !cancelled.IsColumnRule)
         {
             return (null, null);
         }
