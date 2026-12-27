@@ -81,26 +81,28 @@ public static class SalesMetricAvailability
         // therefore carries the map item's own reason.
         var basisReason = SalesBasisReason(map?.SalesDiscountBasis, isProduction);
 
+        // Every entity a figure reads must actually be synced: SalesEntityRequirements lists the items
+        // without which the sync skips the whole table (a skipped return table would otherwise leave
+        // net sales available but too high).
+
         // Header dependencies without the basis (VAT and active pharmacies do not need the basis).
         var invoiceHeaderReason = First(
             EntityReason(map?.SalesInvoice, isProduction),
-            FieldReason(map?.SalesInvoice?.Key, isProduction),
-            FieldReason(map?.SalesInvoice?.Date, isProduction),
-            FilterReason(map?.SalesInvoice, isProduction),
+            BlockingReason(SalesEntityRequirements.Document(map?.SalesInvoice, isProduction)),
             CancelledReason(map?.SalesInvoice, isProduction));
 
         var returnHeaderReason = First(
             EntityReason(map?.SalesReturn, isProduction),
-            FieldReason(map?.SalesReturn?.Key, isProduction),
-            FieldReason(map?.SalesReturn?.Date, isProduction),
-            FilterReason(map?.SalesReturn, isProduction),
+            BlockingReason(SalesEntityRequirements.Document(map?.SalesReturn, isProduction)),
             CancelledReason(map?.SalesReturn, isProduction));
+
+        var lineReason = First(
+            EntityReason(map?.SalesLine, isProduction),
+            BlockingReason(SalesEntityRequirements.Line(map?.SalesLine, isProduction)));
 
         // The line-amount family: basis + both headers + the line's amount items (data-model.md §4).
         var lineAmountReason = First(
-            EntityReason(map?.SalesLine, isProduction),
-            FieldReason(map?.SalesLine?.DocumentKey, isProduction),
-            FieldReason(map?.SalesLine?.GrossAmount, isProduction),
+            lineReason,
             FieldReason(map?.SalesLine?.LineDiscount, isProduction));
 
         var netReason = First(
@@ -111,21 +113,21 @@ public static class SalesMetricAvailability
             DocDiscountReason(map?.SalesInvoice, lineAndDocument, isProduction),
             DocDiscountReason(map?.SalesReturn, lineAndDocument, isProduction));
 
-        // VAT: headers + line entity/document link/vat; independent of the discount basis.
+        // VAT: headers + a readable line (which includes its gross amount: a line without one is never
+        // synced) + vat; independent of the discount basis.
         var vatReason = First(
             invoiceHeaderReason,
             returnHeaderReason,
-            EntityReason(map?.SalesLine, isProduction),
-            FieldReason(map?.SalesLine?.DocumentKey, isProduction),
+            lineReason,
             FieldReason(map?.SalesLine?.Vat, isProduction));
 
-        // Active pharmacies: the documents' pharmacy link + the pharmacy entity/key (name not needed).
+        // Active pharmacies: the documents' pharmacy link + a readable pharmacy master (name not needed).
         var pharmacyKeyReason = First(
             FieldReason(map?.SalesInvoice?.PharmacyKey, isProduction),
             FieldReason(map?.SalesReturn?.PharmacyKey, isProduction));
         var pharmacyEntityReason = First(
             EntityReason(map?.Pharmacy, isProduction),
-            FieldReason(map?.Pharmacy?.Key, isProduction));
+            BlockingReason(SalesEntityRequirements.Master(map?.Pharmacy, isProduction)));
         var activePharmaciesReason = First(
             invoiceHeaderReason,
             returnHeaderReason,
@@ -135,8 +137,7 @@ public static class SalesMetricAvailability
         // Top pharmacies: net sales + the pharmacy master's key/name + the document link.
         var topPharmaciesReason = First(
             netReason,
-            EntityReason(map?.Pharmacy, isProduction),
-            FieldReason(map?.Pharmacy?.Key, isProduction),
+            pharmacyEntityReason,
             FieldReason(map?.Pharmacy?.Name, isProduction),
             pharmacyKeyReason);
 
@@ -249,10 +250,9 @@ public static class SalesMetricAvailability
     private static string? DocDiscountReason(SourceMapEntity? entity, bool lineAndDocument, bool isProduction) =>
         lineAndDocument ? FieldReason(entity?.DocDiscount, isProduction) : null;
 
-    private static string? FilterReason(SourceMapEntity? entity, bool isProduction) =>
-        entity?.Filter
-            .Select(filter => Reason(filter.Column, filter.Status, isProduction))
-            .FirstOrDefault(reason => reason is not null);
+    /// <summary>The reason of the first essential item that keeps the entity from being synced, or null.</summary>
+    private static string? BlockingReason(IReadOnlyList<SalesBlockingItem> blocking) =>
+        blocking.Count == 0 ? null : blocking[0].IsMapped ? SourceItemUnverified : SourceItemUnmapped;
 
     /// <summary>
     /// A dependency is unmapped when its object/column is missing, unverified when its status is not

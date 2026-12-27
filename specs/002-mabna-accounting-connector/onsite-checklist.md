@@ -179,7 +179,9 @@ stays out of the live map, because one table that is not on the allowlist stops 
 and blanks the purchasing and vendor-financial figures until it is fixed. For a confirmed table: allowlist first,
 restart the api, then the live map (`specs/010-real-sales-data/contracts/source-map.md`, "Unconfirmed entities in
 production"). For every table with a composite key, also confirm its **page column** (`pageColumn`: one unique,
-non-null column): without it the app skips the whole table with no warning and the figures come out wrong. **The on-site exit criterion stays unticked until this section runs.**
+non-null column). While it is unconfirmed the app skips the whole table: the figures that read it show «داده در دسترس
+نیست» and, in production, the Data sync page shows a warning. With no page column mapped at all, the whole map is
+rejected. **The on-site exit criterion stays unticked until this section runs.**
 
 - [ ] **Dev** Pharmacy (customer) master: object, key (captured PK is composite — center + code), name column and
   collation (Arabic ي vs Persian ی), optional display code, active marker (a lookup code, not boolean — decide

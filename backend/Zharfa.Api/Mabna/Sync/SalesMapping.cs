@@ -105,7 +105,8 @@ public sealed record ReceivableChequeSource(
 /// All seven entities are OPTIONAL: a missing or unusable entity leaves the corresponding source
 /// <c>null</c> (unmapped) — the map still loads, the sync skips the table and the dependent figures read
 /// «داده در دسترس نیست» (data-model.md §4). Unusable fields are never read, so an unverified column
-/// can never reach a stored value. <see cref="PurchaseMapping"/> and <see cref="VendorFinancialMapping"/>
+/// can never reach a stored value. The items whose absence skips a whole entity are listed in
+/// <see cref="SalesEntityRequirements"/>; keep both in step. <see cref="PurchaseMapping"/> and <see cref="VendorFinancialMapping"/>
 /// are untouched.
 /// </summary>
 public sealed class SalesMapping
@@ -206,7 +207,9 @@ public sealed class SalesMapping
         var page = UsableColumn(entity.PageColumn);
         if (page is null && keyColumns.Count > 1)
         {
-            // The validator refuses such a map; guarded here so a bad map never crashes mapping.
+            // The validator refuses a composite key without a pageColumn, but accepts one whose status is
+            // not usable in this data mode: the entity is skipped, its figures are unavailable and the
+            // Data sync page warns (SalesEntityRequirements).
             return null;
         }
 

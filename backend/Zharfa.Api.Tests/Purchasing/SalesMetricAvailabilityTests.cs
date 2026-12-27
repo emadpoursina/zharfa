@@ -1,6 +1,7 @@
 namespace Zharfa.Api.Tests.Purchasing;
 
 using System.Text.Json.Nodes;
+using Zharfa.Api.Mabna;
 using Zharfa.Api.Mabna.Sync;
 using Zharfa.Api.Purchasing;
 
@@ -405,5 +406,190 @@ public class SalesMetricAvailabilityTests
         Unavailable(reasons, SalesMetricAvailability.SourceItemUnverified,
             SalesMetricAvailability.FigureNet, SalesMetricAvailability.FigureComparison, SalesMetricAvailability.FigureTrend);
         Available(reasons, SalesMetricAvailability.FigureVat);
+    }
+
+    private static readonly string[] NetFamily =
+    [
+        SalesMetricAvailability.FigureNet, SalesMetricAvailability.FigureGross,
+        SalesMetricAvailability.FigureReturns, SalesMetricAvailability.FigureDiscounts,
+        SalesMetricAvailability.FigureComparison, SalesMetricAvailability.FigureTrend,
+        SalesMetricAvailability.FigureTopPharmacies, SalesMetricAvailability.FigureTopProducts,
+    ];
+
+    private static readonly string[] SalesEntityNames =
+    [
+        "pharmacy", "salesRepresentative", "salesInvoice", "salesReturn", "salesLine", "receivableDocument", "receivableCheque",
+    ];
+
+    /// <summary>The figures that read an entity's table; every other figure must stay available.</summary>
+    private static string[] DependentFigures(string entity) => entity switch
+    {
+        "salesInvoice" or "salesReturn" => SalesMetricAvailability.AllFigures,
+        "salesLine" => [.. NetFamily, SalesMetricAvailability.FigureVat],
+        "pharmacy" => [SalesMetricAvailability.FigureActivePharmacies, SalesMetricAvailability.FigureTopPharmacies],
+        _ => [],
+    };
+
+    private static object? Source(SalesMapping mapping, string entity) => entity switch
+    {
+        "pharmacy" => mapping.Pharmacy,
+        "salesRepresentative" => mapping.SalesRepresentative,
+        "salesInvoice" => mapping.SalesInvoice,
+        "salesReturn" => mapping.SalesReturn,
+        "salesLine" => mapping.SalesLine,
+        "receivableDocument" => mapping.ReceivableDocument,
+        "receivableCheque" => mapping.ReceivableCheque,
+        _ => throw new ArgumentOutOfRangeException(nameof(entity)),
+    };
+
+    private static JsonArray ConfirmedFilter() =>
+        new(new JsonObject { ["column"] = "SimFilterCol", ["op"] = "Eq", ["value"] = 1, ["status"] = "confirmed" });
+
+    /// <summary>Gives every sales entity a composite key, a confirmed page column and matching line links.</summary>
+    private static void MakeKeysComposite(JsonObject root)
+    {
+        foreach (var name in SalesEntityNames)
+        {
+            Entity(root, name)["key"] = new JsonObject { ["columns"] = new JsonArray("SimKeyA", "SimKeyB"), ["status"] = "confirmed" };
+            Entity(root, name)["pageColumn"] = new JsonObject { ["column"] = "SimPageCol", ["status"] = "confirmed" };
+        }
+
+        Entity(root, "salesLine")["documentKey"] =
+            new JsonObject { ["columns"] = new JsonArray("SimKeyA", "SimKeyB"), ["status"] = "confirmed" };
+    }
+
+    /// <summary>The map passes validation, so nothing but availability and the warning can catch the skip.</summary>
+    private static void AssertValidatorAccepts(SourceMap map)
+    {
+        var policy = new MabnaObjectPolicy(
+            ["dbo.SimVendor", "dbo.SimProduct", "dbo.SimInvDoc", "dbo.SimRetDoc", "dbo.SimInvDocItem", "dbo.SimPharmacy",
+             "dbo.SimRepresentative", "dbo.SimSalesDoc", "dbo.SimSalesItem", "dbo.SimReceivableDoc", "dbo.SimReceivableCheque"]);
+        Assert.Empty(SourceMapValidator.Validate(map, policy));
+    }
+
+    [Fact]
+    public void A_confirmed_composite_key_map_is_available_with_every_source_and_no_warning()
+    {
+        var map = Map("confirmed", MakeKeysComposite);
+
+        AssertValidatorAccepts(map);
+        var mapping = new SalesMapping(map, isProduction: true);
+        Assert.All(SalesEntityNames, name => Assert.NotNull(Source(mapping, name)));
+        Assert.All(Evaluate(map, isProduction: true), kv => Assert.Null(kv.Value));
+        Assert.Empty(SourceMapProductionGate.Warnings(map, isProduction: true));
+    }
+
+    [Fact]
+    public void A_confirmed_single_key_map_has_no_warning()
+    {
+        Assert.Empty(SourceMapProductionGate.Warnings(Map("confirmed"), isProduction: true));
+    }
+
+    /// <summary>
+    /// Every essential item of every sales entity: when its status is not usable the source is null (the
+    /// table is never synced), the dependent figures are unavailable and one warning names the entity.
+    /// </summary>
+    [Theory]
+    [InlineData("salesReturn", "pageColumn", "candidate")]
+    [InlineData("salesReturn", "pageColumn", "unknown")]
+    [InlineData("salesReturn", "key", "candidate")]
+    [InlineData("salesReturn", "date", "candidate")]
+    [InlineData("salesReturn", "filter", "candidate")]
+    [InlineData("salesInvoice", "pageColumn", "candidate")]
+    [InlineData("salesInvoice", "key", "candidate")]
+    [InlineData("salesInvoice", "date", "candidate")]
+    [InlineData("salesInvoice", "filter", "candidate")]
+    [InlineData("salesLine", "pageColumn", "candidate")]
+    [InlineData("salesLine", "key", "candidate")]
+    [InlineData("salesLine", "documentKey", "candidate")]
+    [InlineData("salesLine", "grossAmount", "candidate")]
+    [InlineData("pharmacy", "pageColumn", "candidate")]
+    [InlineData("pharmacy", "key", "candidate")]
+    [InlineData("pharmacy", "filter", "candidate")]
+    [InlineData("salesRepresentative", "pageColumn", "candidate")]
+    [InlineData("salesRepresentative", "key", "candidate")]
+    [InlineData("salesRepresentative", "filter", "candidate")]
+    [InlineData("receivableDocument", "pageColumn", "candidate")]
+    [InlineData("receivableDocument", "key", "candidate")]
+    [InlineData("receivableDocument", "date", "candidate")]
+    [InlineData("receivableDocument", "filter", "candidate")]
+    [InlineData("receivableCheque", "pageColumn", "candidate")]
+    [InlineData("receivableCheque", "key", "candidate")]
+    [InlineData("receivableCheque", "filter", "candidate")]
+    public void An_unusable_essential_item_blanks_the_dependent_figures_and_warns(string entity, string item, string status)
+    {
+        var map = Map("confirmed", root =>
+        {
+            MakeKeysComposite(root);
+            var node = Entity(root, entity);
+            if (item == "filter")
+            {
+                node["filter"] ??= ConfirmedFilter();
+                node["filter"]![0]!["status"] = status;
+            }
+            else
+            {
+                node[item]!["status"] = status;
+            }
+        });
+
+        AssertValidatorAccepts(map);
+        Assert.Null(Source(new SalesMapping(map, isProduction: true), entity));
+
+        var reasons = Evaluate(map, isProduction: true);
+        var dependent = DependentFigures(entity);
+        Unavailable(reasons, SalesMetricAvailability.SourceItemUnverified, dependent);
+        Available(reasons, SalesMetricAvailability.AllFigures.Except(dependent).ToArray());
+
+        var warning = Assert.Single(SourceMapProductionGate.Warnings(map, isProduction: true));
+        Assert.Contains($"{entity}.{item}", warning, StringComparison.Ordinal);
+        Assert.Contains("داده در دسترس نیست", warning, StringComparison.Ordinal);
+        Assert.Contains("data unavailable", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sim", warning, StringComparison.Ordinal); // no object or column name
+    }
+
+    [Fact]
+    public void A_missing_essential_item_reads_unmapped_and_warns()
+    {
+        var map = Map("confirmed", root => Entity(root, "salesLine").Remove("key"));
+
+        Assert.Null(new SalesMapping(map, isProduction: true).SalesLine);
+        var reasons = Evaluate(map, isProduction: true);
+        Unavailable(reasons, SalesMetricAvailability.SourceItemUnmapped, DependentFigures("salesLine"));
+        Available(reasons, SalesMetricAvailability.FigureActivePharmacies);
+        Assert.Contains("salesLine.key", Assert.Single(SourceMapProductionGate.Warnings(map, isProduction: true)));
+    }
+
+    [Fact]
+    public void An_unusable_page_column_next_to_a_single_key_blocks_nothing()
+    {
+        // The single key column pages the read, so the entity is still synced.
+        var map = Map("confirmed", root =>
+        {
+            foreach (var name in SalesEntityNames)
+            {
+                Entity(root, name)["pageColumn"] = new JsonObject { ["column"] = "SimPageCol", ["status"] = "candidate" };
+            }
+        });
+
+        var mapping = new SalesMapping(map, isProduction: true);
+        Assert.All(SalesEntityNames, name => Assert.NotNull(Source(mapping, name)));
+        Assert.All(Evaluate(map, isProduction: true), kv => Assert.Null(kv.Value));
+        Assert.Empty(SourceMapProductionGate.Warnings(map, isProduction: true));
+    }
+
+    [Fact]
+    public void An_unverified_entity_gets_one_warning_and_demo_gets_none()
+    {
+        var map = Map("confirmed", root =>
+        {
+            MakeKeysComposite(root);
+            Entity(root, "salesReturn")["status"] = "candidate";
+            Entity(root, "salesReturn")["pageColumn"]!["status"] = "candidate";
+        });
+
+        Assert.Single(SourceMapProductionGate.Warnings(map, isProduction: true));
+        Assert.Empty(SourceMapProductionGate.Warnings(map, isProduction: false));
+        Assert.All(Evaluate(map, isProduction: false), kv => Assert.Null(kv.Value));
     }
 }

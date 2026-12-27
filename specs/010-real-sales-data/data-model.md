@@ -221,13 +221,21 @@ with an `unavailable` entry: reason codes reuse `no-successful-sync`, `source-it
 
 | Figure | Required map items |
 |---|---|
-| Net sales, Gross sales, Returns, Discounts | `salesDiscountBasis` (value + usable status), `salesInvoice` (entity, key, date, filter, cancelled; docDiscount when `lineAndDocument`), `salesReturn` (same), `salesLine` (entity, documentKey, grossAmount, lineDiscount) |
-| VAT | `salesInvoice` (entity, key, date, filter, cancelled), `salesReturn` (same), `salesLine` (entity, documentKey, vat); does not depend on the discount basis |
+| Net sales, Gross sales, Returns, Discounts | `salesDiscountBasis` (value + usable status), `salesInvoice` (entity, key, page column\*, date, filter, cancelled; docDiscount when `lineAndDocument`), `salesReturn` (same), `salesLine` (entity, key, page column\*, documentKey, grossAmount, lineDiscount) |
+| VAT | `salesInvoice` (entity, key, page column\*, date, filter, cancelled), `salesReturn` (same), `salesLine` (entity, key, page column\*, documentKey, grossAmount, vat); a line without a usable grossAmount is never synced; does not depend on the discount basis |
 | Comparison | Net sales + previous-month data exists |
 | Trend | Net sales + month ordering; unavailable months reported per point |
-| Active pharmacies | Sales documents (entity, key, date, filter, cancelled) + document `pharmacyKey` + `pharmacy` entity/key (name not needed) |
-| Top pharmacies | Net sales + `pharmacy` entity/key/name + document `pharmacyKey` |
+| Active pharmacies | Sales documents (entity, key, page column\*, date, filter, cancelled) + document `pharmacyKey` + `pharmacy` entity/key/page column\*/filter (name not needed) |
+| Top pharmacies | Net sales + `pharmacy` entity/key/page column\*/filter/name + document `pharmacyKey` |
 | Top products | Net sales + `productMaster.shared` usable (or separate `salesProduct` entity/key/name) + `product` entity/key/name (shared master) + `salesLine.productKey` |
+
+\* `pageColumn` is needed only when the entity's `key` is composite; a single key column pages the read
+itself.
+
+The items without which the sync skips a whole table (the entity's essential items, listed in
+[contracts/source-map.md](contracts/source-map.md) "Essential items") are always among the items its
+figures need, so a skipped table never leaves a figure available with a partial total. One shared rule
+(`SalesEntityRequirements`) drives both this check and the Data sync warning.
 
 A missing `salesDiscountBasis` gives `source-item-unmapped`; `candidate`/`unknown` in production
 gives `source-item-unverified` on every line-amount figure (net, gross, returns, discounts) and on

@@ -26,7 +26,7 @@ public sealed record SyncPreflightResult(
 
     /// <summary>
     /// Non-refusing notes for the Data sync page (Phase 8, spec 010): a Release 2 entity that is
-    /// mapped but not verified for production is never read; one warning names each skipped entity
+    /// mapped but not verified for production, or verified with an unusable essential item, is never read; one warning names each skipped entity
     /// so the missing table counts are explained. Empty in demo mode.
     /// </summary>
     public IReadOnlyList<string> Warnings => MapWarnings ?? Array.Empty<string>();
@@ -83,7 +83,7 @@ public sealed class SyncPreflight(
                 "نقشه منبع معتبر نیست؛ همگام‌سازی آغاز نشد. Source map is invalid; sync not started.");
         }
 
-        // Mapped-but-unverified Release 2 entities are skipped (never read), not refused: one
+        // Release 2 entities that are unverified, or miss a usable essential item, are skipped (never read), not refused: one
         // warning per entity surfaces on the Data sync page.
         var warnings = SourceMapProductionGate.Warnings(load.Map, dataMode.IsProduction);
 

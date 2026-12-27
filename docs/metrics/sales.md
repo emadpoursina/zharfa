@@ -111,7 +111,9 @@ items are verified and a successful sync exists.
 A figure is available only when a successful sync exists and every source item it depends on is usable
 (`confirmed`/`corrected` in production, `candidate` also in demo); otherwise it is `null` with a reason code
 (`no-successful-sync`, `source-item-unverified`, `source-item-unmapped`, `no-previous-data`). The per-figure
-dependency map lives in `specs/010-real-sales-data/data-model.md` §4 and `SalesMetricAvailability`. Purchasing
+dependency map lives in `specs/010-real-sales-data/data-model.md` §4 and `SalesMetricAvailability`. When a
+confirmed table is still skipped by the sync because an essential item is unusable (for example the page column of
+a composite key), the figures that read it are unavailable and the Data sync page shows a warning. Purchasing
 figures are never affected by a sales unavailability, and vice versa.
 
 ## Reconciliation
