@@ -141,8 +141,12 @@ Logical names only; no real code values, customer names, rows or amounts.
 - **Sales total:** stated after line and header (document) discounts (`lineAndDocument`); tax is one
   header-level amount on top of that sales amount, equal to the detailed tax-line total.
 - **Tax:** net tax = invoice header tax − return header tax; with-tax total = net sales + net tax.
-  Mabna's own sales report total includes tax and matches within 1–2 Rial rounding; a product
-  filter cannot derive a product-level tax total, so product-filter VAT is unavailable.
+  The manual source verification of 2026-12-28/30 found that the source-side sales total with tax
+  matches Mabna's own sales report total within 1–2 Rial rounding; that is a manual
+  source-to-report check, not a comparison of Zharfa's own figures with Mabna's report. A
+  real-month comparison of Zharfa's own sales figures against Mabna's report is still pending
+  the owner/on-site step. A product filter cannot derive a product-level tax total, so
+  product-filter VAT is unavailable.
 - **Return month:** a return counts in the month the goods come back (its own document date).
 - **Customer kinds:** staff and other customers count in company totals but not in pharmacy
   reports; only pharmacy-kind counts in active and top pharmacies; the Overview shows the

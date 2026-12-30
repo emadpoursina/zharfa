@@ -244,9 +244,22 @@ Purchasing figures are never affected.
 - **Data quality**: add issue type `sales-line-null-price` (label e.g. «ردیف فروش با قیمت
   خالی», affected report `overview-sales`, field `price` label «قیمت»). Rule `SLP2`: insert
   issue for non-cancelled invoice line with `price_was_null` (record_kind `sales_line`,
-  `sales_line_id` + `sales_document_id`, reason `null-price`). Data-quality issue CHECK adds
-  the value. Existing 11 issue types/counts/rules unchanged; the new type makes 12 total. The
-  examples query already resolves `sales_line` examples.
+  `sales_line_id` + `sales_document_id`, reason `null-price`); it stays invoice-only because
+  return lines reject a NULL price at sync. Rule `SLP1` (`sales-line-unknown-product`) covers
+  both line tables under the same issue type: non-cancelled invoice lines in
+  `mabna.sales_line` and non-cancelled return lines in `mabna.sales_return_line` whose mapped
+  product key is missing or does not resolve to a `mabna.product` row (field `product`, reason
+  `unknown-product`). Return lines keep record_kind `sales_line` (no constraint/migration
+  change), use the distinct `record_ref` prefix `sales_return_line:<line_id>`, and store their
+  document id and line id in `sales_document_id`/`sales_line_id` so counts never collide with
+  invoice line ids. Missing-key branches are silent when the matching map item is unusable:
+  `@salesProductMapped` for invoice lines and `@salesReturnProductMapped` for return lines.
+  `SDP1` already covers both invoice and return headers through `mabna.sales_document`.
+  Data-quality issue CHECK adds the new issue-type value. The existing 11 issue types keep
+  their ids, labels, scope and counts; only `SLP1` gains the return-line branch, and the new
+  type makes 12 total. The examples query resolves both line tables (return-line examples use
+  the stored line id through the `sales_return_line` prefix and show document number, Jalali
+  date, pharmacy, product and field label «کالا»).
 
 ## 7. API payload delta
 
@@ -287,8 +300,8 @@ Tracked `deploy/mabna-sim/example/schema-capture.example.txt` + `seedgen.py` + m
   `SimPrice` (verified price), `SimPlaceholderPrice` (unused placeholder, wrong value), and the
   composite document-key columns (`SimDocYear`, `SimDocNo`, `SimDocSerial`); `SimQuantity` is
   shared and purchase `SimLineAmount` mapping stays unchanged. Return-line rows: normal, with
-  line discount, unusual-type return's line, no-original-invoice return's line, collision
-  return's line.
+  line discount, unusual-type return's line (no product, flagged by `sales-line-unknown-product`),
+  no-original-invoice return's line, collision return's line.
 - `dbo.SimSalesItem` (invoice lines): add composite document-key columns (`SimDocYear`,
   `SimDocNo`, `SimDocSerial`); NULL-price line (qty non-null, amount NULL); NULL-quantity line
   with valid amount.

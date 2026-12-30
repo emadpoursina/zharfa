@@ -90,7 +90,11 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
     // document/cheque join the pharmacy by their own scope. A missing pharmacy or product name is
     // shown as «نامشخص» by the reader, never dropped. Spec 011's sales-line-null-price issue uses
     // the same sales_line scope/join, so its examples show the document number, Jalali date,
-    // pharmacy/product where available and the «قیمت» field label from the catalog.
+    // pharmacy/product where available and the «قیمت» field label from the catalog. The
+    // sales-line-unknown-product rule also covers return lines: their record_ref prefix
+    // 'sales_return_line' joins mabna.sales_return_line by the stored line id and resolves the same
+    // document number, Jalali date, pharmacy and product (field «کالا»); record_kind stays a sales
+    // kind so the UI picks the pharmacy cell for both line tables.
     // Payables and payments carry no id column on the issue row, so they resolve through record_ref
     // (the prefixes of the Financial rules, plus DU2's 'payment:'); their date and vendor key are stamped
     // on the issue row.
@@ -139,8 +143,9 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
             LEFT JOIN mabna.vendor vn ON vn.vendor_id = coalesce(d.vendor_id, pd.vendor_id, pc.vendor_id, vp.vendor_id)
             LEFT JOIN mabna.product pn ON pn.product_id = f.product_id
             LEFT JOIN mabna.sales_document sd ON sd.document_id = f.sales_document_id
-            LEFT JOIN mabna.sales_line sl ON sl.line_id = f.sales_line_id
-            LEFT JOIN mabna.product slp ON slp.product_id = sl.product_id
+            LEFT JOIN mabna.sales_line sl ON sl.line_id = f.sales_line_id AND f.ref_prefix = 'sales_line'
+            LEFT JOIN mabna.sales_return_line srl ON srl.line_id = f.sales_line_id AND f.ref_prefix = 'sales_return_line'
+            LEFT JOIN mabna.product slp ON slp.product_id = coalesce(sl.product_id, srl.product_id)
             LEFT JOIN mabna.receivable_document rd ON rd.document_id = f.receivable_document_id
             LEFT JOIN mabna.receivable_cheque rc ON rc.cheque_id = f.receivable_cheque_id
             LEFT JOIN mabna.pharmacy php ON php.pharmacy_id = coalesce(sd.pharmacy_id, rd.pharmacy_id, rc.pharmacy_id)

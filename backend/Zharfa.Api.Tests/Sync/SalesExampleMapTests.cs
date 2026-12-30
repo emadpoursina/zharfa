@@ -1,6 +1,7 @@
 namespace Zharfa.Api.Tests.Sync;
 
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Zharfa.Api.Mabna;
 using Zharfa.Api.Mabna.Sync;
 using Zharfa.Api.Purchasing;
@@ -213,6 +214,33 @@ public class SalesExampleMapTests
         Assert.NotNull(result.Map.ReceivableCheque);
         Assert.Equal(result.Map.PurchaseLine!.Object, result.Map.SalesReturnLine!.Object, StringComparer.OrdinalIgnoreCase);
         Assert.Equal(["SimKindPharmacy"], result.Map.CustomerTypes!.PharmacyValues);
+    }
+
+    [Fact]
+    public void The_one_to_two_rial_match_is_the_manual_source_verification_not_a_zharfa_comparison()
+    {
+        // T063: the 1-2 Rial match describes the manual source verification of 2026-12-28/30, not a
+        // comparison of Zharfa's own figures with Mabna's report, which remains pending the owner step.
+        var text = Regex.Replace(File.ReadAllText(SourceVerificationPath), @"\s+", " ");
+
+        Assert.Contains(
+            "The manual source verification of 2026-12-28/30 found that the source-side sales total with tax matches Mabna's own sales report total within 1–2 Rial rounding",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "that is a manual source-to-report check, not a comparison of Zharfa's own figures with Mabna's report",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "A real-month comparison of Zharfa's own sales figures against Mabna's report is still pending the owner/on-site step",
+            text,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "Mabna's own sales report total includes tax and matches within 1–2 Rial rounding",
+            text,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("Zharfa's own sales figure matches", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Zharfa's own figures match Mabna", text, StringComparison.Ordinal);
     }
 
     [Fact]

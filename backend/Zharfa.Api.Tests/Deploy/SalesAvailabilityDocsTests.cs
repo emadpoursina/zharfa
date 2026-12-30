@@ -20,6 +20,8 @@ public class SalesAvailabilityDocsTests
     private static readonly string Api = Normalize(Read("contracts-api.md"));
     private static readonly string Cli = Normalize(Read("contracts-cli-and-config.md"));
     private static readonly string Plan = Normalize(Read("plan.md"));
+    private static readonly string Spec = Normalize(Read("spec.md"));
+    private static readonly string Tasks = Normalize(Read("tasks.md"));
     private static readonly string DeployReadme = Normalize(Read("../deploy/deploy-README.md"));
     private static readonly string BackendReadme = Normalize(Read("../deploy/backend-README.md"));
 
@@ -138,6 +140,30 @@ public class SalesAvailabilityDocsTests
             Assert.DoesNotContain("writes signatures only for tables fully read", doc);
             Assert.DoesNotContain("written only for tables fully read", doc);
         }
+    }
+
+    [Fact]
+    public void The_three_feature_headers_name_prd_v4_1_and_no_stale_v4_0_token()
+    {
+        // T064: the governing PRD is zharfa-prd.md v4.1 on spec.md:11, plan.md:6 and tasks.md:9;
+        // the Phase 8 **Spec:** line and F34/F35/F19 references stay unchanged.
+        Assert.Contains(
+            "**Scope authority**: `zharfa-prd.md` v4.1, F34, F35 (AC1, AC4, AC5), F19 AC1",
+            Spec,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "PRD v4.1 F34, F35 (AC1, AC4, AC5), F19 AC1",
+            Plan,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Governing PRD `zharfa-prd.md` v4.1 (F34, F35 AC1/AC4/AC5, F19 AC1)",
+            Tasks,
+            StringComparison.Ordinal);
+        Assert.Contains("**Spec:** specs/010-real-sales-data", Plan, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("`zharfa-prd.md` v4.0", Spec, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRD v4.0", Plan, StringComparison.Ordinal);
+        Assert.DoesNotContain("Governing PRD `zharfa-prd.md` v4.0", Tasks, StringComparison.Ordinal);
     }
 
     [Fact]

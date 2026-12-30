@@ -462,7 +462,9 @@ a cheque without a pharmacy (`receivable-document-unknown-pharmacy`, `receivable
 record 30 is the **control**: a cancelled receivable document without a pharmacy, which the rules must never flag
 (cancelled rows are excluded; the manifest lists it as a control row, not a count). A purchasing-only map (no sales
 entities) skips records 24–30 and keeps the exact Release 1 counts. The existing seven issue types and their counts
-are unchanged either way.
+are unchanged either way; `sales-line-unknown-product` is the same issue type for invoice and return lines,
+and the example seed also carries a final return line with no product, so the baseline count for that type
+includes it.
 
 Counts rise by the manifest's expected numbers above after the next sync — for `duplicate-records` that rise is 3, not
 2: the rules keep only the lowest row of each duplicate group, and both payment clones (records 21 and 23 share the
@@ -520,11 +522,14 @@ generation is untouched; an unrecognised shape falls back to the generic filler)
   `sales-line-null-price`) and a NULL-quantity line with a valid amount;
 - a cancelled receivable document and cheque (`SimIsCancelled = 1`; the sales headers use the `none` rule, so
   their "cancelled" case is a deleted document — the Flow 5 change script deletes one);
-- a sales line with no product and a sales document with no pharmacy (the `sales-line-unknown-product` and
-  `sales-document-unknown-pharmacy` quality rows), plus a document whose pharmacy key is missing from the
-  master (the unknown bucket) — the product keys the sales lines use (501–503) **exist in the seeded
-  `dbo.SimProduct` master**, so those lines resolve and the only unknown-product rows are the intended ones
-  (the line without a product and dq record 25's no-master clone);
+- a sales invoice line with no product, a final sales return line with no product, and a sales document
+  with no pharmacy (the `sales-line-unknown-product` and `sales-document-unknown-pharmacy` quality rows;
+  the unknown-product rule covers both invoice and return lines under the same issue type, and a
+  return-line example shows its document number, Jalali date, pharmacy, product and field «کالا»), plus a
+  document whose pharmacy key is missing from the master (the unknown bucket) — the product keys the sales
+  lines use (501–503) **exist in the seeded `dbo.SimProduct` master**, so those lines resolve and the only
+  unknown-product rows are the intended ones (the invoice line without a product, the final return line
+  without a product, and dq record 25's no-master clone);
 - receivable documents and cheques with a known pharmacy, without one, and with a key missing from the master
   (the `receivable-*-unknown-pharmacy` quality rows);
 - one empty Jalali month (1404/03) with no documents at all.

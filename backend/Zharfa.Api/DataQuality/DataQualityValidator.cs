@@ -76,6 +76,7 @@ public sealed class DataQualityValidator(
             // Phase 8 sales flags (spec 010, T052): the same rule for the sales/receivables key columns.
             ["salesPharmacyMapped"] = sales.SalesInvoice?.PharmacyKey is not null && sales.SalesReturn?.PharmacyKey is not null,
             ["salesProductMapped"] = sales.SalesLine?.ProductKey is not null,
+            ["salesReturnProductMapped"] = sales.SalesReturnLine?.ProductKey is not null,
             ["receivablePharmacyMapped"] = sales.ReceivableDocument?.PharmacyKey is not null,
             ["chequePharmacyMapped"] = sales.ReceivableCheque?.PharmacyKey is not null,
         };

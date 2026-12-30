@@ -129,12 +129,14 @@ SALES_LINES = [
 # Return lines in the shared inventory-line table (dbo.SimInvDocItem): (item id, sales line id,
 # business document key year/no/serial, product id, quantity, verified price, placeholder price,
 # line discount). Return line amount = quantity x verified price; the placeholder price is never
-# mapped. The placeholder price is deliberately wrong. Line 201 belongs to the colliding return.
+# mapped. The placeholder price is deliberately wrong. Line 201 belongs to the colliding return;
+# line 204 (a final return line) has no product so the sales-line-unknown-product Data quality
+# rule flags an unknown-product return line without changing the gross/line-discount totals.
 SALES_RETURN_LINES = [
     (201, 801, (1404, 1002, 1), 501, 3, 1200000, 999999, 60000),   # collision return line
     (202, 802, (1404, 1005, 2), 502, 1, 2000000, 1, 0),            # return with document discount
     (203, 803, (1404, 1005, 2), 503, 2, 1500000, 1, 100000),       # line discount
-    (204, 804, (1404, 1009, 1), 501, 1, 500000, 1, 0),             # unusual return type
+    (204, 804, (1404, 1009, 1), None, 1, 500000, 1, 0),            # unusual return type + no product
     (205, 805, (1404, 1010, 3), 502, 2, 300000, 1, 0),             # no original-invoice link
     (206, 806, (1404, 1011, 1), 503, 1, 400000, 1, 0),             # not-final return line
 ]

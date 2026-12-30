@@ -191,12 +191,55 @@ docker compose -f deploy/docker-compose.yml run --rm api reconcile sales --month
 ```
 
 **Assertion**: `sales_line` rows belong to `invoice` headers only (`return` count 0) and
-`sales_return_line` rows to `return` headers only (`invoice` count 0); the collided key has
+`sales_return_line` rows belong to `return` headers only (`invoice` count 0); the collided key has
 both an invoice line and a return line attached to their own header (count ≥ 1); 0 not-final
 returns in the copy; 0 return representatives; unusual-type and no-original-invoice returns are
 present in the return count; `sales_return_line` has `rows_rejected = 0` and a
 `non-return-document` note (not a reject) for foreign lines; `reconcile sales --month 1404-01`
 exits 0 with all five metrics `pass`.
+
+### Forced sync failure keeps the previous sales data (US1 AC7)
+
+Snapshot the sales tables, per-table signatures, sales Overview and Data-quality issues, force a
+dev-only sync failure after a few tables, then prove nothing changed and restart without the knob
+(Development + demo override only, `Sync__FaultInjection__FailAfterTables`):
+
+```bash
+psql_q "select 'sales_document' as table_name, count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.sales_document t
+union all select 'sales_line', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.sales_line t
+union all select 'sales_return_line', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.sales_return_line t
+union all select 'pharmacy', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.pharmacy t
+union all select 'sales_representative', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.sales_representative t
+union all select 'receivable_document', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.receivable_document t
+union all select 'receivable_cheque', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.receivable_cheque t order by 1" > /tmp/sales_tables_before
+psql_q "select format, signatures::text from mabna.sales_copy_format" > /tmp/sales_signatures_before
+psql_q "select issue_type, record_kind, record_ref, field from data_quality_issue order by 1,2,3,4" > /tmp/sales_dq_before
+curl -s $M "localhost:8080/api/overview/purchasing?month=1404-01" | jq -S '.sales' > /tmp/sales_overview_before
+Sync__FaultInjection__FailAfterTables=3 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d api
+sync_now
+psql_q "select status, error_message from sync_job order by id desc limit 1"
+psql_q "select 'sales_document' as table_name, count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.sales_document t
+union all select 'sales_line', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.sales_line t
+union all select 'sales_return_line', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.sales_return_line t
+union all select 'pharmacy', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.pharmacy t
+union all select 'sales_representative', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.sales_representative t
+union all select 'receivable_document', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.receivable_document t
+union all select 'receivable_cheque', count(*), md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) from mabna.receivable_cheque t order by 1" > /tmp/sales_tables_after
+psql_q "select format, signatures::text from mabna.sales_copy_format" > /tmp/sales_signatures_after
+psql_q "select issue_type, record_kind, record_ref, field from data_quality_issue order by 1,2,3,4" > /tmp/sales_dq_after
+curl -s $M "localhost:8080/api/overview/purchasing?month=1404-01" | jq -S '.sales' > /tmp/sales_overview_after
+diff /tmp/sales_tables_before /tmp/sales_tables_after && diff /tmp/sales_signatures_before /tmp/sales_signatures_after \
+  && diff /tmp/sales_dq_before /tmp/sales_dq_after && diff /tmp/sales_overview_before /tmp/sales_overview_after
+# restart without the dev fault knob so later flows run normally
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d --build api
+curl -s localhost:8080/api/health
+```
+
+**Expected result**: `sync_now` prints `sync: failed` and the newest `sync_job` status is
+`failed`; every `diff` exits 0 — all previous sales data (including `sales_line` and
+`sales_return_line` counts/content), the `sales_copy_format` format/signatures, the previous
+Data-quality issues and the sales Overview payload stay unchanged with no partial changes; after
+the restart without `Sync__FaultInjection__FailAfterTables` the API health check is ok.
 
 ## Flow 4 — Header tax drives VAT and the with-tax total
 
@@ -248,9 +291,53 @@ only reflects any deliberately seeded bad rows, zero for NULL price); Data quali
 `sales-line-null-price` with exact count, ≥1 example (document number, Jalali date,
 pharmacy/product where available, `price` field) and affected report `overview-sales`; a
 reconcile run over a month containing the line still passes (zero contribution matches the
-source side). Unit suites prove: NULL quantity with valid price keeps today's behavior (stored
-quantity NULL), NULL product still `sales-line-unknown-product`, and a NULL-amount return line
-rejects `amount-invalid`.
+source side). Unit suites prove NULL quantity with valid price keeps today's behavior (stored
+quantity NULL) and NULL product still `sales-line-unknown-product`; the explicit simulator step
+below proves a NULL-price return line is rejected as `amount-invalid` and is not imported as
+zero.
+
+### NULL-price return line is rejected and not imported as zero (US5 AC4)
+
+Temporarily set one seeded final return line's verified price column (`SimPrice`) to NULL in the
+simulator inventory-line table, sync, observe the strict reject, then restore the original value
+and resync so the baseline returns:
+
+```bash
+psql_q "select table_name,row_count,content_hash from mabna.fn_sync_fingerprint() where table_name in ('sales_document','sales_line','sales_return_line') order by 1" > /tmp/fp_seed_baseline
+sim_q "SELECT SimLineId, SimPrice FROM dbo.SimInvDocItem WHERE SimLineId = 201"
+orig=$(docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools run --rm -T sqlcmd \
+  -S mabna-sim -U sa -C -h -1 -W -Q "SET NOCOUNT ON; SELECT CONVERT(varchar(40), SimPrice) FROM dbo.SimInvDocItem WHERE SimLineId = 201" \
+  | tr -d '\r' | sed '/^[[:space:]]*$/d' | tail -n 1)
+echo "saved SimPrice=$orig"
+sim_q "UPDATE dbo.SimInvDocItem SET SimPrice = NULL WHERE SimLineId = 201"
+# default Sync__MaxRejectedRows=0: the run fails and keeps the previous copy (the line is not imported as zero)
+sync_now
+psql_q "select status, error_message from sync_job order by id desc limit 1"
+psql_q "select source_key, quantity, gross_amount from mabna.sales_return_line where source_key='201'"
+# raise the reject limit temporarily to observe the reject and the skipped zero import
+Sync__MaxRejectedRows=1 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d api
+sync_now
+psql_q "select rows_rejected, message from sync_log where sync_job_id=(select max(id) from sync_job) and table_logical='sales_return_line'"
+psql_q "select count(*) from mabna.sales_return_line where source_key='201'"
+psql_q "select count(*) from mabna.sales_return_line where source_key='201' and gross_amount=0"
+# restore the simulator row and the default api configuration, then resync to baseline
+sim_q "UPDATE dbo.SimInvDocItem SET SimPrice = $orig WHERE SimLineId = 201"
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d --build api
+sync_now
+psql_q "select source_key, quantity, gross_amount from mabna.sales_return_line where source_key='201'"
+psql_q "select table_name,row_count,content_hash from mabna.fn_sync_fingerprint() where table_name in ('sales_document','sales_line','sales_return_line') order by 1" > /tmp/fp_seed_restored
+diff /tmp/fp_seed_baseline /tmp/fp_seed_restored
+```
+
+**Expected result**: with `SimPrice = NULL` on line 201, the default `Sync__MaxRejectedRows=0`
+run ends `failed` and keeps the previous sales copy (line 201 still has its original quantity and
+non-zero `gross_amount`); with the temporary `Sync__MaxRejectedRows=1` the run succeeds (or
+records the reject in `sync_log`) with `rows_rejected = 1` and message containing
+`rejected:amount-invalid=1`, line `source_key='201'` is absent from `mabna.sales_return_line`
+and no zero-amount return line is imported for it (`count(*) where source_key='201' and
+gross_amount=0` is 0); after restoring the original `SimPrice` and default API configuration and
+resyncing, line 201 returns with its baseline quantity and gross amount and the fingerprint
+`diff` is empty — seeded totals return to baseline.
 
 ## Flow 6 — Customer type: pharmacies vs staff/other
 
@@ -343,9 +430,13 @@ curl -s $M "localhost:8080/api/overview/purchasing?month=1404-01" | jq '.sales'
 ```
 
 **Assertion**: Data sync job shows separate counts for `sales_line` and `sales_return_line`;
-Data quality lists the existing 11 types with unchanged counts plus `sales-line-null-price`
-(12 total)
-(Admin only; Manager 403); failed-sync behavior unchanged. Manager UI (browser, RTL Persian):
+Data quality lists the existing 11 types with their ids/labels/scope (only
+`sales-line-unknown-product` also covers return lines, so its count includes the seeded
+return line without a product) plus `sales-line-null-price` (12 total)
+(Admin only; Manager 403); the explicit Flow 3 forced-failure step proves a failed sync leaves
+all previous sales data, signatures and Data-quality issues unchanged, and the explicit Flow 5
+simulator step proves a NULL-price return line is rejected as `amount-invalid` and not
+imported as zero. Manager UI (browser, RTL Persian):
 Overview sales section shows net sales without tax and a separate clearly labelled with-tax
 card (not labelled net sales), VAT card with invoice/return split, one short non-pharmacy
 share line with an amount or reason, active pharmacies and top pharmacies obey the type rule,

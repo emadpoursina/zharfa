@@ -113,6 +113,77 @@ public class TesterFlowDocsTests
     }
 
     [Fact]
+    public void Flow3_has_the_forced_sync_failure_retention_step()
+    {
+        var flow3 = Flow(Quickstart, "3");
+        var text = Normalize(flow3);
+
+        Assert.Contains("Forced sync failure keeps the previous sales data", text, StringComparison.Ordinal);
+        Assert.Contains(
+            "Sync__FaultInjection__FailAfterTables=3 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d api",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains("sync_now", text, StringComparison.Ordinal);
+        Assert.Contains("`sync_now` prints `sync: failed`", text, StringComparison.Ordinal);
+        Assert.Contains("`sync_job` status is `failed`", text, StringComparison.Ordinal);
+        Assert.Contains("/tmp/sales_tables_before", text, StringComparison.Ordinal);
+        Assert.Contains("/tmp/sales_tables_after", text, StringComparison.Ordinal);
+        Assert.Contains("diff /tmp/sales_tables_before /tmp/sales_tables_after", text, StringComparison.Ordinal);
+        Assert.Contains("/tmp/sales_signatures_before", text, StringComparison.Ordinal);
+        Assert.Contains("/tmp/sales_dq_before", text, StringComparison.Ordinal);
+        Assert.Contains("/tmp/sales_overview_before", text, StringComparison.Ordinal);
+        Assert.Contains("sales_copy_format", text, StringComparison.Ordinal);
+        Assert.Contains("all previous sales data (including `sales_line` and `sales_return_line` counts/content)", text, StringComparison.Ordinal);
+        Assert.Contains("Data-quality issues and the sales Overview payload stay unchanged with no partial changes", text, StringComparison.Ordinal);
+        Assert.Contains("restart without the dev fault knob", text, StringComparison.Ordinal);
+        Assert.Contains("restart without `Sync__FaultInjection__FailAfterTables` the API health check is ok", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Flow5_has_the_null_price_return_line_rejection_step_and_no_unit_only_claim()
+    {
+        var flow5 = Flow(Quickstart, "5");
+        var text = Normalize(flow5);
+        var all = Normalize(Quickstart);
+
+        Assert.Contains("NULL-price return line is rejected and not imported as zero", text, StringComparison.Ordinal);
+        Assert.Contains("sim_q \"UPDATE dbo.SimInvDocItem SET SimPrice = NULL WHERE SimLineId = 201\"", text, StringComparison.Ordinal);
+        Assert.Contains("saved SimPrice=$orig", text, StringComparison.Ordinal);
+        Assert.Contains("sim_q \"UPDATE dbo.SimInvDocItem SET SimPrice = $orig WHERE SimLineId = 201\"", text, StringComparison.Ordinal);
+        Assert.Contains("default Sync__MaxRejectedRows=0", text, StringComparison.Ordinal);
+        Assert.Contains("the run fails and keeps the previous copy", text, StringComparison.Ordinal);
+        Assert.Contains("Sync__MaxRejectedRows=1 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d api", text, StringComparison.Ordinal);
+        Assert.Contains("`rejected:amount-invalid=1`", text, StringComparison.Ordinal);
+        Assert.Contains("is absent from `mabna.sales_return_line`", text, StringComparison.Ordinal);
+        Assert.Contains("no zero-amount return line is imported for it", text, StringComparison.Ordinal);
+        Assert.Contains("seeded totals return to baseline", text, StringComparison.Ordinal);
+        Assert.Contains("/tmp/fp_seed_baseline", text, StringComparison.Ordinal);
+        Assert.Contains("diff /tmp/fp_seed_baseline /tmp/fp_seed_restored", text, StringComparison.Ordinal);
+
+        // The old unit-only claim about a NULL-amount return line is replaced by the simulator step.
+        Assert.DoesNotContain(
+            "Unit suites prove: NULL quantity with valid price keeps today's behavior (stored quantity NULL), NULL product still `sales-line-unknown-product`, and a NULL-amount return line rejects `amount-invalid`.",
+            all,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("and a NULL-amount return line rejects `amount-invalid`", all, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Flow9_assertion_points_at_the_explicit_simulator_proofs()
+    {
+        var flow9 = Flow(Quickstart, "9");
+        var assertionStart = flow9.IndexOf("**Assertion**:", StringComparison.Ordinal);
+        Assert.True(assertionStart >= 0, "Flow 9 assertion is missing");
+        var assertion = Normalize(flow9[assertionStart..]);
+
+        Assert.Contains("Flow 3 forced-failure step", assertion, StringComparison.Ordinal);
+        Assert.Contains("Flow 5 simulator step", assertion, StringComparison.Ordinal);
+        Assert.Contains("amount-invalid", assertion, StringComparison.Ordinal);
+        Assert.Contains("not imported as zero", assertion, StringComparison.Ordinal);
+        Assert.DoesNotContain("failed-sync behavior unchanged", assertion, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Flow7_separates_the_before_sync_and_after_sync_assertions()
     {
         var flow7 = Flow(Quickstart, "7");

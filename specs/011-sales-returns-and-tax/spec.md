@@ -8,7 +8,7 @@
 
 **Input**: User description: "finish the sales half of Zharfa Phase 8 so the manager sees real net sales that match Mabna, by reading return lines and sales tax from the verified sources (2026-12-28/30 verification); operator keyword `skip`"
 
-**Scope authority**: `zharfa-prd.md` v4.0, F34, F35 (AC1, AC4, AC5), F19 AC1; `zharfa-prd.phases.md` Phase 8 ("Real sales data"). This feature finishes Phase 8 on top of `specs/010-real-sales-data` (93 tasks done, only T063 open) and does not change Phase 8's `**Spec:**` line in `zharfa-prd.phases.md`. All Release 1 behavior (specs 002–009) is existing behavior this feature protects and must not change.
+**Scope authority**: `zharfa-prd.md` v4.1, F34, F35 (AC1, AC4, AC5), F19 AC1; `zharfa-prd.phases.md` Phase 8 ("Real sales data"). This feature finishes Phase 8 on top of `specs/010-real-sales-data` (93 tasks done, only T063 open) and does not change Phase 8's `**Spec:**` line in `zharfa-prd.phases.md`. All Release 1 behavior (specs 002–009) is existing behavior this feature protects and must not change.
 
 **Feature goal**: Replace the candidate assumptions that the 2026-12-28/30 verification corrected — return lines in their own source table, header-level tax, customer type — so that the manager sees verified net sales without tax, a separate with-tax total, and pharmacy figures that exclude staff and "other" customers, and so that `reconcile sales` passes on the simulator and (with owner approval) for one real month against live Mabna.
 

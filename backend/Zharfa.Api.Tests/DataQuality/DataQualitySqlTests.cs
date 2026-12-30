@@ -56,6 +56,98 @@ public class DataQualitySqlTests
     }
 
     [Fact]
+    public void Sales_line_unknown_product_rule_covers_return_lines_under_the_same_issue_type()
+    {
+        // T061: the same SLP1 issue type (no new type, no migration change) also flags non-cancelled
+        // return lines in mabna.sales_return_line whose mapped product key is missing/unresolved.
+        var rule = Rule("SLP1");
+
+        Assert.Equal(DataQualityCatalog.SalesLineUnknownProduct, rule.IssueType);
+        Assert.Equal("sales_line", rule.RecordKind);
+        Assert.Equal("product", rule.Field);
+        Assert.Equal("unknown-product", rule.Reason);
+
+        // Return-line branch joins mabna.sales_return_line to its non-cancelled document and uses
+        // the return-line mapping flag, distinct record_ref prefix and the existing scope columns.
+        Assert.Contains("mabna.sales_return_line l JOIN mabna.sales_document d ON d.document_id = l.document_id", rule.Sql);
+        Assert.Contains("NOT d.cancelled", rule.Sql);
+        Assert.Contains("@salesReturnProductMapped", rule.Sql);
+        Assert.Contains("l.product_source_key IS NOT NULL AND l.product_id IS NULL", rule.Sql);
+        Assert.Contains("'sales_return_line:' || l.line_id", rule.Sql);
+        Assert.Contains("'sales_line:' || l.line_id", rule.Sql);
+        Assert.Contains("d.document_id, l.line_id", rule.Sql);
+        Assert.Contains("sales_document_id, sales_line_id", rule.Sql);
+        Assert.Contains("UNION ALL", rule.Sql);
+
+        // SLP2 stays invoice-only (return lines reject NULL price at sync); SDP1 still covers both
+        // header types through mabna.sales_document.
+        Assert.DoesNotContain("sales_return_line", Rule("SLP2").Sql, StringComparison.Ordinal);
+        Assert.Contains("FROM mabna.sales_document d", Rule("SDP1").Sql);
+        Assert.DoesNotContain("doc_type =", Rule("SDP1").Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_validator_supplies_the_return_line_product_mapped_flag()
+    {
+        var validator = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "DataQualityValidator.cs"));
+
+        Assert.Contains("[\"salesReturnProductMapped\"] = sales.SalesReturnLine?.ProductKey is not null", validator);
+        Assert.Contains("@salesReturnProductMapped", Rule("SLP1").Sql);
+    }
+
+    [Fact]
+    public void The_examples_sql_joins_both_line_tables_by_record_ref_prefix()
+    {
+        var sql = DataQualityService.ExamplesSql;
+
+        Assert.Contains("LEFT JOIN mabna.sales_line sl ON sl.line_id = f.sales_line_id AND f.ref_prefix = 'sales_line'", sql);
+        Assert.Contains("LEFT JOIN mabna.sales_return_line srl ON srl.line_id = f.sales_line_id AND f.ref_prefix = 'sales_return_line'", sql);
+        Assert.Contains("LEFT JOIN mabna.product slp ON slp.product_id = coalesce(sl.product_id, srl.product_id)", sql);
+        // Document number/date and pharmacy still resolve through mabna.sales_document for both kinds.
+        Assert.Contains("LEFT JOIN mabna.sales_document sd ON sd.document_id = f.sales_document_id", sql);
+        Assert.Contains("LEFT JOIN mabna.pharmacy php ON php.pharmacy_id = coalesce(sd.pharmacy_id, rd.pharmacy_id, rc.pharmacy_id)", sql);
+    }
+
+    private static string Seedgen() =>
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "deploy", "seedgen.py"));
+
+    [Fact]
+    public void The_simulator_seed_has_a_final_return_line_without_product_and_keeps_its_amounts()
+    {
+        // T061: the simulator seeds at least one final return line with no product (unknown-product
+        // rule), without changing the seeded return gross/discount totals (only the product is NULL).
+        var text = Seedgen();
+        var linesStart = text.IndexOf("SALES_RETURN_LINES = [", StringComparison.Ordinal);
+        var linesEnd = text.IndexOf("]", linesStart, StringComparison.Ordinal);
+        Assert.True(linesStart >= 0 && linesEnd > linesStart, "SALES_RETURN_LINES block is missing");
+        var lines = text[linesStart..linesEnd];
+
+        // Any tuple with a None product id, e.g. (204, 804, (1404, 1009, 1), None, 1, 500000, 1, 0).
+        var unknown = Regex.Match(lines, @"\(\d+,\s*\d+,\s*\((\d+,\s*\d+,\s*\d+)\),\s*None,\s*(?<qty>\d+),\s*(?<price>\d+),\s*\d+,\s*\d+\)");
+        Assert.True(unknown.Success, "no return line with a None product is seeded");
+        Assert.Equal("1", unknown.Groups["qty"].Value);
+        Assert.Equal("500000", unknown.Groups["price"].Value);
+
+        // The referenced header key belongs to a final return (document number neither 0 nor blank).
+        var key = unknown.Groups[1].Value;
+        var keyPattern = string.Join(@",\s*", key.Split(',').Select(part => part.Trim()));
+        var headerPattern = @"\(\d+,\s*\(" + keyPattern + @"\),\s*\d+,\s*\([^)]*\),\s*""(?<number>[^""]*)""";
+        var header = Regex.Match(text, headerPattern);
+        Assert.True(header.Success, $"final return header for key ({key}) is missing");
+        Assert.NotEqual("0", header.Groups["number"].Value);
+        Assert.NotEqual("", header.Groups["number"].Value);
+
+        // The seeded return-line gross total is unchanged by the unknown product (T061 totals guard).
+        var first = text.IndexOf("SALES_RETURN_LINES = [", StringComparison.Ordinal);
+        var all = text[first..linesEnd];
+        var quantities = Regex.Matches(all, @",\s*(?<qty>\d+),\s*(?<price>\d+),\s*\d+,\s*\d+\)")
+            .Select(m => (Qty: int.Parse(m.Groups["qty"].Value), Price: int.Parse(m.Groups["price"].Value)))
+            .ToList();
+        Assert.Equal(6, quantities.Count);
+        Assert.Equal(10_100_000, quantities.Sum(x => x.Qty * x.Price));
+    }
+
+    [Fact]
     public void Sales_document_rule_flags_the_document_once_and_covers_its_lines()
     {
         var rule = Rule("SDP1");

@@ -3,7 +3,7 @@
 **Branch**: `feat/sales-returns-and-tax` | **Date**: 2026-12-30 | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `specs/011-sales-returns-and-tax/spec.md`; governing phase
-`zharfa-prd.phases.md` Phase 8 (`**Spec:** specs/010-real-sales-data` stays unchanged); PRD v4.0
+`zharfa-prd.phases.md` Phase 8 (`**Spec:** specs/010-real-sales-data` stays unchanged); PRD v4.1
 F34, F35 (AC1, AC4, AC5), F19 AC1; rules `AGENTS.md`; prior feature `specs/010-real-sales-data`
 (93 tasks done, T063 sales part open).
 

@@ -43,6 +43,7 @@ public static class DataQualitySql
     private const string LineFrom = "mabna.purchase_line l JOIN mabna.purchase_document d ON d.document_id = l.document_id";
 
     private const string SalesLineFrom = "mabna.sales_line l JOIN mabna.sales_document d ON d.document_id = l.document_id";
+    private const string SalesReturnLineFrom = "mabna.sales_return_line l JOIN mabna.sales_document d ON d.document_id = l.document_id";
 
     /// <summary>The twenty-four rules MV1–MV5, DU1–DU2, BR1–BR6, PI1, DT1–DT5, QT1 and AM1–AM4 in the data-model order,
     /// then the Phase 8 rules (the four spec 010 rules and spec 011's SLP2). The Phase 6 additions (MV5, DU2, BR4–BR6, DT3–DT5, AM4) cover the synced payables, cheques and payments.</summary>
@@ -169,9 +170,12 @@ public static class DataQualitySql
         // record_kind values are sales_document | sales_line | receivable_document | receivable_cheque and
         // the scope columns are the new sales/receivable ids plus pharmacy_source_key and jalali_key. The
         // no-key branch of each rule is silent while the map does not map the key column (the mapped flags).
-        SalesLine("SLP1", DataQualityCatalog.SalesLineUnknownProduct, "product", "unknown-product",
+        SalesUnknownProduct("SLP1", DataQualityCatalog.SalesLineUnknownProduct, "product", "unknown-product",
             "NOT d.cancelled AND (" +
             "(@salesProductMapped AND l.product_source_key IS NULL) OR " +
+            "(l.product_source_key IS NOT NULL AND l.product_id IS NULL))",
+            "NOT d.cancelled AND (" +
+            "(@salesReturnProductMapped AND l.product_source_key IS NULL) OR " +
             "(l.product_source_key IS NOT NULL AND l.product_id IS NULL))"),
         SalesDocument("SDP1", DataQualityCatalog.SalesDocumentUnknownPharmacy, "pharmacy", "unknown-pharmacy",
             "NOT d.cancelled AND (" +
@@ -192,6 +196,29 @@ public static class DataQualitySql
     private static DataQualityRule Document(string id, string issueType, string field, string reason, string from, string where) =>
         new(id, issueType, "document", field, reason,
             Insert(issueType, "document", DocumentRef, field, reason, "d.document_id", "NULL::bigint", "NULL::bigint", from, where));
+
+    /// <summary>
+    /// Rule SLP1 covers both line tables under the same issue type: non-cancelled sales invoice lines
+    /// (<c>mabna.sales_line</c>) and non-cancelled sales return lines (<c>mabna.sales_return_line</c>)
+    /// whose mapped product key is missing or does not resolve to a product master row. record_kind stays
+    /// <c>sales_line</c> (the existing allowed value); return lines use the distinct
+    /// <c>sales_return_line:&lt;line_id&gt;</c> record_ref so counts never collide with invoice line ids.
+    /// The no-key branch is silent while the corresponding map item is unusable (the bound flags).
+    /// </summary>
+    private static DataQualityRule SalesUnknownProduct(
+        string id, string issueType, string field, string reason, string invoiceWhere, string returnWhere) =>
+        new(id, issueType, "sales_line", field, reason,
+            "INSERT INTO data_quality_issue " +
+            "(run_id, issue_type, record_kind, record_ref, field, reason, sales_document_id, sales_line_id, pharmacy_source_key, jalali_key) " +
+            "SELECT * FROM (" +
+            "SELECT @runId, '" + issueType + "', 'sales_line', " + SalesLineRef + ", '" + field + "', '" + reason + "', " +
+            "d.document_id, l.line_id, NULL::text, " + SalesJalaliKey + " " +
+            "FROM " + SalesLineFrom + "\nWHERE " + invoiceWhere + " " +
+            "UNION ALL " +
+            "SELECT @runId, '" + issueType + "', 'sales_line', 'sales_return_line:' || l.line_id, '" + field + "', '" + reason + "', " +
+            "d.document_id, l.line_id, NULL::text, " + SalesJalaliKey + " " +
+            "FROM " + SalesReturnLineFrom + "\nWHERE " + returnWhere +
+            ") branch_rows ON CONFLICT DO NOTHING");
 
     /// <summary>
     /// A Phase 8 sales rule over <c>mabna.sales_line</c> joined to its non-cancelled document: record_kind

@@ -64,9 +64,16 @@ rejects. One run at a time, rollback, backup, timeout, Admin-only unchanged.
 - type `sales-line-null-price`, label/description in Persian, affected report `overview-sales`,
   field label for `price`; count = non-cancelled invoice lines whose imported price/amount was
   NULL; up to 10 examples (document number, Jalali date, pharmacy/product where available,
-  field at fault).
-Existing 11 types/counts/examples/rules and Admin-only enforcement unchanged; the new type
-makes 12 total; failed sync keeps previous issues and notice.
+  field at fault). It stays invoice-only because return lines reject a NULL price at sync.
+- existing type `sales-line-unknown-product` now also covers non-cancelled return lines in
+  `mabna.sales_return_line` whose mapped product key is missing or unresolved (same issue type
+  and field `product`, reason `unknown-product`, record_kind `sales_line`, distinct
+  `sales_return_line:<line_id>` record ref), without a new type or migration change; its
+  return-line examples show document number, Jalali date, pharmacy, product where available and
+  field label «کالا».
+Existing 11 issue types keep their ids, labels, scope and counts (only `sales-line-unknown-product`
+gains the return-line branch) and Admin-only enforcement is unchanged; the new type makes 12
+total; failed sync keeps previous issues and notice.
 
 ## 4. Frontend contract
 
