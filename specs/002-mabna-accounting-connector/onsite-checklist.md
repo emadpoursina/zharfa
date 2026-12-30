@@ -2,7 +2,7 @@
 
 **Feature**: specs/002-mabna-accounting-connector | **Date**: 2026-11-14
 
-Short verification sessions against the live Mabna server (`TotalSystem`, read-only login `userds` until `zharfa_ro` exists). Development happens offline against the local SQL Server simulator (schema-only copy of `TotalSystem`, synthetic data); the live server is only reachable on-site. Rules: `AGENTS.md`, FR-01..FR-08 and SC-01..SC-03 in [spec.md](spec.md). Nothing from Mabna is committed; no write is ever attempted.
+Short verification sessions against the live Mabna server (`TotalSystem`, read-only login `userds` until `zharfa_ro` exists). Development happens offline against the local SQL Server simulator (schema-only copy of `TotalSystem`, synthetic data); the live server is reachable on-site, or from the development Mac as described in `AGENTS.md` (since 2026-12-30). Rules: `AGENTS.md`, FR-01..FR-08 and SC-01..SC-03 in [spec.md](spec.md). Nothing from Mabna is committed; no write is ever attempted.
 
 Scripts (maintained separately, gitignored, not part of this doc): `scratch/mabna-schema-capture.sql`, `scratch/mabna-value-probes.sql`, `scratch/mabna-onsite-run.md`.
 

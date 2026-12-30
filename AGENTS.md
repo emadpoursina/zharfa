@@ -86,6 +86,11 @@
 - Mabna data reaches Zharfa through an incremental sync (Admin "sync now"; an
   optional nightly schedule, disabled on the laptop install) into PostgreSQL via the reserved `SourceRecord/SyncJob/SyncLog`
   tables; reports read the synced copy, never Mabna per request.
+- Live Mabna is reachable from Emad's Mac without an on-site visit (development
+  checks only, read-only, approved by the manager 2026-12-30). Before asking for
+  a visit or querying Mabna, read `scratch/remote-access/README.md` in the main
+  checkout (gitignored, so it is missing from worktrees and other machines). Its
+  addresses stay out of tracked files.
 - Reports are never built on assumed Mabna structures: verify the source
   tables on-site (`specs/002-mabna-accounting-connector/onsite-checklist.md`)
   before any formula uses them.
@@ -147,6 +152,6 @@ dotnet test backend/Zharfa.Api.Tests                              # backend unit
   reports, other users or office PCs, custom PDF pipeline (browser-print only).
 - Platform Assistant, MCP tool catalog, AI anomaly/pattern engine, Metabase
   and Wren AI.
-- Remote/VPN/internet access, native mobile apps, PWA/Capacitor packaging,
+- Remote/VPN/internet access for the product or its users, native mobile apps, PWA/Capacitor packaging,
   push, PWA offline mode, biometric auth, English UI. (Off-network use of
   the laptop install is in scope.)
