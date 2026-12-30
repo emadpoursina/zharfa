@@ -50,7 +50,7 @@ cat deploy/mabna-sim/example/purchase-allowlist.example.txt > deploy/mabna-sim/g
 docker compose -f deploy/docker-compose.mabna-sim.yml down -v && \
   docker compose -f deploy/docker-compose.mabna-sim.yml up -d
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up --build -d
-curl -s localhost:8080/api/health     # ok, demoData true
+curl -s --retry 60 --retry-delay 1 --retry-all-errors --fail localhost:8080/api/health     # ok, demoData true
 ```
 
 Helpers:
@@ -237,7 +237,7 @@ diff /tmp/sales_tables_before /tmp/sales_tables_after && diff /tmp/sales_signatu
   && diff /tmp/sales_dq_before /tmp/sales_dq_after && diff /tmp/sales_overview_before /tmp/sales_overview_after
 # restart without the dev fault knob so later flows run normally
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d --build api
-curl -s localhost:8080/api/health
+curl -s --retry 60 --retry-delay 1 --retry-all-errors --fail localhost:8080/api/health
 ```
 
 **Expected result**: `sync_now` prints `sync: failed` and the newest `sync_job` status is
