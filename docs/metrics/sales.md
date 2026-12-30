@@ -36,7 +36,7 @@ update the map's `salesDiscountBasis`, this document and the reconciliation basi
 - **Product filter**: on the line (`product_source_key`), applied after the document-discount allocation.
 - **Separation**: net sales, cash received and the receivables balance are **three separate formulas**. None is
   presented as another, and a price difference between purchase and selling prices is never presented as profit
-  or margin. Phase 8 defines the net-sales family only; the receivables/cash formulas come in Phase 11.
+  or margin. Phase 8 defines the net-sales family only; the receivables/cash formulas come in Phase 12.
 - **Receivables data**: receivable documents and cheques are synced and quality-checked in this phase, but no
   figure reads them.
 

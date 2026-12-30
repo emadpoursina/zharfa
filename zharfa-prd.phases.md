@@ -1,9 +1,10 @@
 # Phase plan: Zharfa — Release 1 (Vendor & Purchasing Analytics) and Release 2 (Pharmacy Sales Analytics)
 
 **PRD:** ./zharfa-prd.md
-**Date:** 2026-11-16 (Phase 7 revised 2026-11-29 for PRD v3.1: manager-laptop deployment; Phases 8–14 added 2026-12-18 for PRD v4.0: Release 2)
+**Date:** 2026-11-16 (Phase 7 revised 2026-11-29 for PRD v3.1: manager-laptop deployment; Phases 8–14 added 2026-12-18 for PRD v4.0: Release 2; Phase 10 inserted 2026-12-30 for PRD v4.1)
 **MVP complete after:** Phase 7
-**Release 2 complete after:** Phase 14
+**Release 2 complete after:** Phase 15
+**Numbering:** Phase 10 (گردش کالا) was inserted on 2026-12-30, so the former Phases 10–14 are now 11–15. Specs 009 and 010 and code comments written before that date use the old numbers.
 
 ## Phase 1: Real purchase data
 
@@ -70,7 +71,7 @@
 **Exit criteria:**
 - [x] The local model provider answers through the existing provider interface and is the default
 - [ ] The benchmark runs the fixed Persian purchasing question set on two to three candidate models and records accuracy and response time; the default model is chosen from it *(not run: the laptop uses the cloud provider since v3.1; run before any local-model server install)*
-- [ ] On the 20-question Persian test set, every answer is correct and states period, filters, and source metric, or says "data unavailable" *(no recorded run; rerun on the cloud provider with Phase 13's sales set)*
+- [ ] On the 20-question Persian test set, every answer is correct and states period, filters, and source metric, or says "data unavailable" *(no recorded run; rerun on the cloud provider with Phase 14's sales set)*
 - [x] A Purchasing user asking about vendor balances gets no financial figures
 - [x] Enabling the cloud provider requires an owner-approval note, and a captured request shows only aggregated results
 - [x] With the AI provider stopped, the assistant reports it and dashboards still work
@@ -121,7 +122,7 @@
 - [x] On the company LAN (wired), the first full load and a later "Sync now" complete from Mabna; off the LAN, Sync now fails with the "company network not reachable" message and keeps the data, and every report still opens
 - [x] The nightly schedule is disabled; with the last sync set older than 35 days, every page shows the stale-data notice
 - [x] A backup is taken before each sync and on demand, and a restore to a clean install is tested once
-- [ ] Purchase totals (F2) and vendor balances (F17) reconcile with Mabna for three sample months on real data (months not reconciled at go-live carry over to Phase 14) *(F2: one month passes)*
+- [ ] Purchase totals (F2) and vendor balances (F17) reconcile with Mabna for three sample months on real data (months not reconciled at go-live carry over to Phase 15) *(F2: one month passes)*
 - [x] The desktop shell on the laptop, off the company network, signs in and runs Journey 1 end to end (AI answers when the laptop has internet)
 - [x] Go-live checklist signed: owner accepts real data on the laptop protected by the Zharfa sign-in only; owner approval for the cloud AI recorded, aggregates only; secrets only in the laptop's server env; manager and Admin accounts only; timed vendor report under 1 minute
 **Out of scope:** Disk or database encryption (owner-accepted risk), a company LAN server install, other users or office PCs, automatic or scheduled syncs, remote or VPN access, Release 2 work.
@@ -144,7 +145,7 @@
 - [x] A non-allowlisted table or a `HOST_ID()`-filtered view is refused by the connector before reaching the server *(proven by the guard suites: MabnaConnectorRefusalTests, MabnaSqlGuardTests and SourceMapGuardTests refuse the Release 2 tables, non-SELECT statements and host-filtered views with zero connection opens — quickstart Flow 2's proving test, passing; the simulator end-to-end flows and the full-volume benchmark stay with the tester/developer)*
 - [ ] On the same visit, the Release 1 items still open are verified: the Phase 6 payables source items and the accounting-confirmed balance formula (checklist §7.8), with vendor balances reconciling for one real month, and checklist §7.7
 - [ ] On-site visit: every Release 2 source item is recorded as confirmed, corrected, or unknown (logical names only in the repo); accounting answers the F35 open questions (VAT, discounts, return month, cash-received states, due date); net sales reconcile for one real month on a production-mode install against live Mabna
-**Out of scope:** Sales report pages (Phase 9), pharmacy pages (Phase 10), receivables figures and the Sales role (Phase 11), the laptop update (Phase 14).
+**Out of scope:** Sales report pages (Phase 9), pharmacy pages (Phase 11), receivables figures and the Sales role (Phase 12), the laptop update (Phase 15).
 **Spec:** specs/010-real-sales-data
 
 ## Phase 9: Sales reports
@@ -158,10 +159,31 @@
 - [ ] Report totals for a month equal the Phase 8 Overview net sales for that month
 - [ ] A sales report can be saved and reopened on current data, and exported to .xlsx with Persian headers, period, filters, and last-sync time
 - [ ] Browser-print of a sales report yields a readable Persian RTL page stating period and filters
-**Out of scope:** Pharmacy profiles and segments (Phase 10), receivables and collections (Phase 11).
+**Out of scope:** Pharmacy profiles and segments (Phase 11), receivables and collections (Phase 12), stock and product movement (Phase 10).
 **Spec:** none
 
-## Phase 10: Pharmacy analysis
+## Phase 10: Product stock and movement (گردش کالا)
+
+**Goal:** The manager picks a product and sees its stock as of the last sync and every movement behind it, without opening Mabna.
+**Precondition:** Met 2026-12-30: the manager accepts stock as of the last sync. Live stock is not part of this phase; Zharfa never reads Mabna per request.
+**Scope:**
+- F37 — all
+**Exit criteria:**
+- [x] The manager's Mabna screens (product stock and گردش کالا) are recorded as the reference in F37: columns, filters, and default period, with no real data in the repo
+- [ ] Every stock source item (stock document, stock line, operation type and its direction, warehouse, opening stock) is recorded as confirmed, corrected, or unknown against live Mabna (logical names only in the repo); a figure whose item is unverified shows "data unavailable"
+- [ ] The simulator holds synthetic data for every stock operation type; "Sync now" shows row counts for the stock tables, and a forced failure keeps the previous data of every table
+- [ ] Searching a product by name or code, with ی/ک variants equal, opens گردش کالا for it directly, with product details and physical stock per batch and in total, labeled "as of last sync" with the sync time
+- [ ] گردش کالا lists the product's movements with every column of the F37 reference screen, ordered by execution date with a running balance, opens on the current fiscal year, and filters by Jalali period, batch, and operation type
+- [ ] Opening balance plus in minus out equals the closing balance for every filter by period and batch, and the closing balance at the last sync equals the stock shown
+- [ ] Stock and movements equal the direct-source query for at least three products on the simulator and three real products on live Mabna, and the manager's Mabna screen shows the same figures for the real ones at the same date
+- [ ] The report can be saved, exported to .xlsx, and printed in Persian RTL; each states the period, filters, and last-sync time
+- [ ] No price, cost, or stock value appears on the page, its export, or its print
+- [ ] A user without the product-movement permission gets 403, and the attempt is logged
+- [ ] A full sync with the stock tables at real volume meets the §8 sync-duration target
+**Out of scope:** Live stock, stock after open orders (موجودی نهایی), the other tabs of the Mabna screen, stock valuation and costing, expiry and low-stock alerts, a stock list across all products, transfer and adjustment reports (Release 3), AI questions over stock and movement (Release 3).
+**Spec:** none
+
+## Phase 11: Pharmacy analysis
 
 **Goal:** The manager finds any pharmacy, sees how it buys from the company, and spots top, declining, and inactive pharmacies.
 **Scope:**
@@ -172,10 +194,10 @@
 - [ ] On seeded data, pharmacies fall into top 20% / next 30% / rest by net sales, and changing the percentages in Settings changes the tiers
 - [ ] Seeded pharmacies are flagged declining (last 3 months at least 30% below the 3 before) and inactive (no invoice in 90 days) as defined, and changing the thresholds changes the flags
 - [ ] The top, declining, and inactive lists open, filter, and drill to the pharmacy profile
-**Out of scope:** Balance, aging, and payment history on the profile (Phase 11).
+**Out of scope:** Balance, aging, and payment history on the profile (Phase 12).
 **Spec:** none
 
-## Phase 11: Sales financials and the Sales role
+## Phase 12: Sales financials and the Sales role
 
 **Goal:** The manager sees what pharmacies owe, how old it is, what was collected, and sales vs collections, reconciled with Mabna; the Sales role is ready for later users.
 **Scope:**
@@ -191,10 +213,10 @@
 - [ ] The pharmacy profile shows balance, aging, and payment history only for roles with the receivables permission
 - [ ] A Sales user calling a purchasing, vendor-financial, cross-domain, or admin API gets 403, and the attempt is logged; a Purchasing user calling a Release 2 API gets 403
 - [ ] The `Sales` role exists with no user assigned after a fresh install and after an upgrade
-**Out of scope:** Purchasing-vs-sales reports (Phase 12), AI over sales (Phase 13), real-month reconciliation on the laptop (Phase 14).
+**Out of scope:** Purchasing-vs-sales reports (Phase 13), AI over sales (Phase 14), real-month reconciliation on the laptop (Phase 15).
 **Spec:** none
 
-## Phase 12: Purchasing vs sales
+## Phase 13: Purchasing vs sales
 
 **Goal:** The manager compares what the company buys with what it sells, per product, without mistaking a price gap for profit.
 **Scope:**
@@ -206,10 +228,10 @@
 - [ ] Products that appear only in purchases or only in sales are listed separately, not dropped
 - [ ] The page, its export, and its print each state that the price comparison is not profit and excludes inventory costing
 - [ ] A user without both the purchasing-report and the sales-report permission gets 403
-**Out of scope:** Margin or profitability with a costing method (Release 3), AI questions over this report (Phase 13).
+**Out of scope:** Margin or profitability with a costing method (Release 3), AI questions over this report (Phase 14).
 **Spec:** none
 
-## Phase 13: AI over sales
+## Phase 14: AI over sales
 
 **Goal:** The manager asks sales, pharmacy, receivables, and purchasing-vs-sales questions in Persian and gets cited answers.
 **Scope:**
@@ -224,7 +246,7 @@
 **Out of scope:** AI pattern detection (F31), inventory questions (Release 3).
 **Spec:** none
 
-## Phase 14: Release 2 on the manager's laptop
+## Phase 15: Release 2 on the manager's laptop
 
 **Goal:** The manager updates the laptop from a link, loads the sales data on the company LAN, and Release 2 is signed off on real data.
 **Scope:**
@@ -234,8 +256,9 @@
 - [ ] The manager installs the bundle from the update link on the laptop; `state/update-status.json` reports success, or a forced unhealthy start rolls back with Release 1 intact
 - [ ] On the company LAN, the first "Sync now" after the update loads every Release 2 table within the §8 target, and off the LAN every Release 2 report opens from the local copy
 - [ ] Net sales, receivables balance, and cash received reconcile with Mabna for three real months
+- [ ] Stock and movements (F37) match Mabna for three real products after the first sync on the laptop
 - [ ] Purchase totals (F2) and vendor balances (F17) reconcile for the Release 1 sample months still outstanding from Phase 7
-- [ ] Release 2 go-live checklist signed: owner accepts sales, pharmacy, and receivables data on the laptop under the Zharfa sign-in only; the Admin records on the laptop, during this visit, the owner's cloud-AI approval covering sales aggregates (sales AI stays off until then); `Sales` role unassigned; timed pharmacy sales and receivables view under 1 minute
+- [ ] Release 2 go-live checklist signed: owner accepts sales, pharmacy, receivables, and stock-movement data on the laptop under the Zharfa sign-in only; the Admin records on the laptop, during this visit, the owner's cloud-AI approval covering sales aggregates (sales AI stays off until then); `Sales` role unassigned; timed pharmacy sales and receivables view under 1 minute
 **Out of scope:** Other users or office PCs, a company LAN server install, Release 3 work.
 **Spec:** none
 
@@ -243,8 +266,8 @@
 
 | Item | Reason |
 |------|--------|
-| F25 Inventory analysis | Release 3; batch, warehouse, and costing data unverified |
-| F26 Warehouse operations | Release 3 |
+| F25 Inventory analysis | Release 3, except stock quantity per product (F37, Phase 10); batch, warehouse, and costing data unverified |
+| F26 Warehouse operations | Release 3, except movement history per product (F37, Phase 10) |
 | F27 Inventory risk | Release 3; expiry data unverified |
 | F28 Full cross-domain reports | Release 3; needs all three domains |
 | F29 AI agent — warehouse and full cross-domain | Release 3 |
