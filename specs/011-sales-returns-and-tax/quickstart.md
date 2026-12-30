@@ -67,7 +67,10 @@ SIM_DB=$(sed -n '/^[[:space:]]*ConnectionStrings__Mabna=/{s/.*Database=\([^;"]*\
 sim_q() { docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools \
   run --rm -T sqlcmd -S mabna-sim -U sa -C -d "$SIM_DB" -Q "$1"; }
 sync_now() {
+  # A restarted api needs a moment; until then the web proxy answers 502 and no sync would start.
+  for i in $(seq 1 60); do curl -sf localhost:8080/api/health >/dev/null && break; sleep 1; done
   job=$(curl -s -X POST $A localhost:8080/api/admin/sync/run | jq -r '.job.id')
+  case "$job" in ""|null) echo "sync: not started"; return 1;; esac
   for i in $(seq 1 60); do
     s=$(curl -s $A localhost:8080/api/admin/sync/jobs/$job | jq -r '.status')
     [ "$s" = "succeeded" -o "$s" = "failed" ] && break; sleep 2
