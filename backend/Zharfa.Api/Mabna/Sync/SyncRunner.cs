@@ -95,6 +95,12 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
             // sales blocks (which would roll back the whole sync, Release 1 included).
             run.SalesMapping = salesMapping;
             run.SalesMapper = salesMapper;
+            var storedCopyFormat = await ReadSalesCopyFormatAsync(connection, tx, cancellationToken);
+            var storedSignatures = await ReadSalesSignaturesAsync(connection, tx, cancellationToken);
+            var copyState = new SalesCopyState(
+                CopyCurrent: !RequiresFullSalesRead(storedCopyFormat),
+                SavedSignatures: storedSignatures);
+            run.ForceFullSales = RequiresFullSalesRead(storedCopyFormat, salesMapping, copyState);
             if (salesMapping.Pharmacy is { } pharmacySource)
             {
                 completed.Add(await SyncSalesMastersAsync(run, LogicalTables.Pharmacy, pharmacySource, SalesMasterKind.Pharmacy, cancellationToken));
@@ -131,10 +137,30 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
                 AfterTable(request, completed);
             }
 
+            if (salesMapping.SalesReturnLine is { } returnLineSource)
+            {
+                completed.Add(await SyncSalesReturnLinesAsync(run, LogicalTables.SalesReturnLine, returnLineSource, cancellationToken));
+                AfterTable(request, completed);
+            }
+
             if (salesMapping.ReceivableCheque is { } chequeSource)
             {
                 completed.Add(await SyncReceivableChequesAsync(run, LogicalTables.ReceivableCheque, chequeSource, cancellationToken));
                 AfterTable(request, completed);
+            }
+
+            // Every successful sync writes the resulting per-table signature map in the same
+            // transaction (including when no table was fully read): a table not in the current
+            // mapping loses its saved signature, an incrementally read mapped table keeps it, and
+            // a fully-read mapped table gets the current one. A map with no sales entity simply
+            // writes an empty map without affecting Release 1 tables or the format marker.
+            var updatedSignatures = SalesCopySignatures.UpdateAfterFullReads(
+                storedSignatures, salesMapping, run.FullSalesReadTables);
+            await WriteSalesSignaturesAsync(connection, tx, updatedSignatures, cancellationToken);
+
+            if (CanMarkSalesCopyCurrent(salesMapping, run.StateOf))
+            {
+                await MarkSalesCopyFormatCurrentAsync(connection, tx, cancellationToken);
             }
 
             await RelinkAsync(connection, tx, cancellationToken);
@@ -339,6 +365,8 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         // (sales-line-unknown-product) instead of failing the run.
         await using var detachSalesLines = Cmd(run.Connection, run.Tx, DetachSalesLineProductSql);
         await detachSalesLines.ExecuteNonQueryAsync(cancellationToken);
+        await using var detachSalesReturnLines = Cmd(run.Connection, run.Tx, DetachSalesReturnLineProductSql);
+        await detachSalesReturnLines.ExecuteNonQueryAsync(cancellationToken);
         await using var deleteProduct = Cmd(run.Connection, run.Tx, DeleteProductSql);
         return Convert.ToInt32(await deleteProduct.ExecuteScalarAsync(cancellationToken));
     }
@@ -528,6 +556,143 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         return (checked((int)reader.GetInt64(0)), checked((int)reader.GetInt64(1)));
     }
 
+    // ---------------------------------------------------------------- sales copy format (spec 011)
+
+    internal const int CurrentSalesCopyFormat = 2;
+
+    private const string ReadSalesCopyFormatSql =
+        "SELECT format FROM mabna.sales_copy_format WHERE id = 1";
+
+    private const string MarkSalesCopyFormatSql = """
+        INSERT INTO mabna.sales_copy_format (id, format) VALUES (1, @format::smallint)
+        ON CONFLICT (id) DO UPDATE SET format = EXCLUDED.format
+        """;
+
+    private const string ReadSalesSignaturesSql =
+        "SELECT signatures::text FROM mabna.sales_copy_format WHERE id = 1";
+
+    private const string WriteSalesSignaturesSql = """
+        INSERT INTO mabna.sales_copy_format (id, format, signatures)
+        VALUES (1, 1, @signatures::jsonb)
+        ON CONFLICT (id) DO UPDATE SET signatures = EXCLUDED.signatures
+        """;
+
+    /// <summary>A missing marker or an older format forces a full read of every mapped sales entity.</summary>
+    internal static bool RequiresFullSalesRead(int? storedFormat) =>
+        storedFormat is null || storedFormat.Value < CurrentSalesCopyFormat;
+
+    /// <summary>
+    /// True when the next sync must read every mapped sales entity in full (spec 011 T049): the
+    /// format marker is stale, or a sales entity that is actually mapped/read in this run has a
+    /// current usable-item/filter/rule/column signature differing from its saved value (a missing
+    /// saved value counts as never read). An entity that is not mapped (or not usable in this
+    /// data mode) is not in the current signature map and never forces a read.
+    /// </summary>
+    internal static bool RequiresFullSalesRead(int? storedFormat, SalesMapping mapping, SalesCopyState copy)
+    {
+        ArgumentNullException.ThrowIfNull(mapping);
+        ArgumentNullException.ThrowIfNull(copy);
+        if (RequiresFullSalesRead(storedFormat) || !copy.CopyCurrent)
+        {
+            return true;
+        }
+
+        // Pure-test default: no signature comparison (assume the copy matches the map).
+        if (copy.SavedSignatures is null)
+        {
+            return false;
+        }
+
+        var saved = SalesCopySignatures.CanonicalizeSignatures(copy.SavedSignatures);
+        var current = SalesCopySignatures.Build(mapping);
+        foreach (var (table, signature) in current)
+        {
+            if (!saved.TryGetValue(table, out var savedSignature))
+            {
+                return true; // never fully read with this signature
+            }
+
+            if (!SalesCopySignatures.Equal(signature, savedSignature))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>At least one mapped sales entity will be read in this run (marker advance is allowed).</summary>
+    internal static bool HasMappedSalesEntities(SalesMapping mapping) =>
+        mapping.Pharmacy is not null || mapping.SalesRepresentative is not null ||
+        mapping.SalesInvoice is not null || mapping.SalesReturn is not null ||
+        mapping.SalesLine is not null || mapping.SalesReturnLine is not null;
+
+    /// <summary>
+    /// The copy format marker may advance only after every sales entity the map currently maps has
+    /// a full load recorded (spec 011 T042) — not merely because one mapped entity was read. An
+    /// entity the map does not map (or cannot use in this mode) is not required.
+    /// </summary>
+    internal static bool CanMarkSalesCopyCurrent(SalesMapping mapping, Func<string, TableSyncState> stateOf)
+    {
+        ArgumentNullException.ThrowIfNull(mapping);
+        ArgumentNullException.ThrowIfNull(stateOf);
+        return HasMappedSalesEntities(mapping)
+            && (!HasEntity(mapping.Pharmacy) || Loaded(LogicalTables.Pharmacy))
+            && (!HasEntity(mapping.SalesRepresentative) || Loaded(LogicalTables.SalesRepresentative))
+            && (!HasEntity(mapping.SalesInvoice) || Loaded(LogicalTables.SalesInvoice))
+            && (!HasEntity(mapping.SalesReturn) || Loaded(LogicalTables.SalesReturn))
+            && (!HasEntity(mapping.SalesLine) || Loaded(LogicalTables.SalesLine))
+            && (!HasEntity(mapping.SalesReturnLine) || Loaded(LogicalTables.SalesReturnLine));
+
+        static bool HasEntity(object? entity) => entity is not null;
+        bool Loaded(string table) => stateOf(table).LastFullLoadAt is not null;
+    }
+
+    private static async Task<int?> ReadSalesCopyFormatAsync(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken cancellationToken)
+    {
+        await using var cmd = Cmd(connection, tx, ReadSalesCopyFormatSql);
+        var value = await cmd.ExecuteScalarAsync(cancellationToken);
+        if (value is null or DBNull)
+        {
+            return null;
+        }
+
+        return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    private static async Task<IReadOnlyDictionary<string, string>> ReadSalesSignaturesAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction tx,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = Cmd(connection, tx, ReadSalesSignaturesSql);
+        var value = await cmd.ExecuteScalarAsync(cancellationToken);
+        if (value is null or DBNull)
+        {
+            return new SortedDictionary<string, string>(StringComparer.Ordinal);
+        }
+
+        return SalesCopySignatures.ParseSaved(Convert.ToString(value, CultureInfo.InvariantCulture));
+    }
+
+    private static async Task MarkSalesCopyFormatCurrentAsync(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken cancellationToken)
+    {
+        await using var cmd = Cmd(connection, tx, MarkSalesCopyFormatSql);
+        cmd.Parameters.AddWithValue("format", CurrentSalesCopyFormat);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task WriteSalesSignaturesAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction tx,
+        IReadOnlyDictionary<string, string> signatures,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = Cmd(connection, tx, WriteSalesSignaturesSql);
+        cmd.Parameters.AddWithValue("signatures", SalesCopySignatures.SerializeForStorage(signatures));
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     // ---------------------------------------------------------------- lines
 
     // ---------------------------------------------------------------- sales (Phase 8, spec 010)
@@ -551,7 +716,12 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         CancellationToken cancellationToken)
     {
         var state = run.StateOf(table);
-        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun, isDocument: false);
+        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun || run.ForceFullSales, isDocument: false);
+        if (plan.FullRead)
+        {
+            run.FullSalesReadTables.Add(table);
+        }
+
         var counters = new TableCounters(table);
         var mapper = run.SalesMapper!;
 
@@ -609,6 +779,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         {
             cmd.Parameters.AddWithValue("codes", records.Select(r => r.Code).ToArray());
             cmd.Parameters.AddWithValue("actives", records.Select(r => r.IsActiveSource is null ? null : (r.IsActiveSource.Value ? "true" : "false")).ToArray());
+            cmd.Parameters.AddWithValue("types", records.Select(r => r.Type).ToArray());
         }
 
         cmd.Parameters.AddWithValue("synced_at", run.Request.StartedAt);
@@ -662,8 +833,13 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         CancellationToken cancellationToken)
     {
         var state = run.StateOf(table);
-        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun, isDocument: true);
-        var tracker = new ChangeTracker(source.Change, source.KeyColumns[0], state.Watermark);
+        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun || run.ForceFullSales, isDocument: true);
+        if (plan.FullRead)
+        {
+            run.FullSalesReadTables.Add(table);
+        }
+
+        var tracker = new ChangeTracker(source.Change, source.KeyColumns[0], run.ForceFullSales ? null : state.Watermark);
         var counters = new TableCounters(table);
         var mapper = run.SalesMapper!;
         var rejectedKeys = new List<string>();
@@ -715,16 +891,18 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
 
         if (plan.KeyPass && rejectedKeys.Count > 0)
         {
-            var (documents, lines) = await DeleteRejectedSalesDocumentsAsync(run, docType, rejectedKeys, cancellationToken);
+            var (documents, salesLines, returnLines) = await DeleteRejectedSalesDocumentsAsync(run, docType, rejectedKeys, cancellationToken);
             counters.Deleted += documents;
-            run.CascadedSalesLineDeletes += lines;
+            run.CascadedSalesLineDeletes += salesLines;
+            run.CascadedSalesReturnLineDeletes += returnLines;
         }
 
         if (plan.DeleteScope == DeleteScope.AllUnseen)
         {
-            var (documents, lines) = await DeleteUnseenSalesDocumentsAsync(run, docType, cancellationToken);
+            var (documents, salesLines, returnLines) = await DeleteUnseenSalesDocumentsAsync(run, docType, cancellationToken);
             counters.Deleted += documents;
-            run.CascadedSalesLineDeletes += lines;
+            run.CascadedSalesLineDeletes += salesLines;
+            run.CascadedSalesReturnLineDeletes += returnLines;
         }
 
         await SaveStateAsync(run, table, source.Change, tracker.Watermark, plan.FullRead, state, cancellationToken);
@@ -770,6 +948,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         cmd.Parameters.AddWithValue("jds", records.Select(r => r.JalaliDay.ToString(CultureInfo.InvariantCulture)).ToArray());
         cmd.Parameters.AddWithValue("cancelled", records.Select(r => r.Cancelled ? "true" : "false").ToArray());
         cmd.Parameters.AddWithValue("discounts", records.Select(r => r.DocDiscount.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("taxes", records.Select(r => r.Tax?.ToString(CultureInfo.InvariantCulture)).ToArray());
         cmd.Parameters.AddWithValue("synced_at", run.Request.StartedAt);
         await using (cmd)
         {
@@ -782,14 +961,14 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
     /// the key-only pass). Returns the document count and the sales lines removed with them by
     /// ON DELETE CASCADE (sync_log, T025).
     /// </summary>
-    private static async Task<(int Documents, int Lines)> DeleteUnseenSalesDocumentsAsync(RunState run, string docType, CancellationToken cancellationToken)
+    private static async Task<(int Documents, int SalesLines, int ReturnLines)> DeleteUnseenSalesDocumentsAsync(RunState run, string docType, CancellationToken cancellationToken)
     {
         await using var cmd = Cmd(run.Connection, run.Tx, DeleteUnseenSalesDocumentsSql);
         cmd.Parameters.AddWithValue("doc_type", docType);
-        return await ReadDeleteCountsAsync(cmd, cancellationToken);
+        return await ReadSalesDeleteCountsAsync(cmd, cancellationToken);
     }
 
-    private static async Task<(int Documents, int Lines)> DeleteRejectedSalesDocumentsAsync(
+    private static async Task<(int Documents, int SalesLines, int ReturnLines)> DeleteRejectedSalesDocumentsAsync(
         RunState run,
         string docType,
         IReadOnlyList<string> keys,
@@ -798,7 +977,19 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         await using var cmd = Cmd(run.Connection, run.Tx, DeleteRejectedSalesDocumentsSql);
         cmd.Parameters.AddWithValue("doc_type", docType);
         cmd.Parameters.AddWithValue("keys", keys.Distinct(StringComparer.Ordinal).ToArray());
-        return await ReadDeleteCountsAsync(cmd, cancellationToken);
+        return await ReadSalesDeleteCountsAsync(cmd, cancellationToken);
+    }
+
+    /// <summary>Reads the (documents, cascaded sales lines, cascaded return lines) triple of a sales header delete.</summary>
+    private static async Task<(int Documents, int SalesLines, int ReturnLines)> ReadSalesDeleteCountsAsync(NpgsqlCommand cmd, CancellationToken cancellationToken)
+    {
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return (0, 0, 0);
+        }
+
+        return (checked((int)reader.GetInt64(0)), checked((int)reader.GetInt64(1)), checked((int)reader.GetInt64(2)));
     }
 
     /// <summary>
@@ -814,8 +1005,13 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         CancellationToken cancellationToken)
     {
         var state = run.StateOf(table);
-        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun, isDocument: true);
-        var tracker = new ChangeTracker(source.Change, source.KeyColumns[0], state.Watermark);
+        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun || run.ForceFullSales, isDocument: true);
+        if (plan.FullRead)
+        {
+            run.FullSalesReadTables.Add(table);
+        }
+
+        var tracker = new ChangeTracker(source.Change, source.KeyColumns[0], run.ForceFullSales ? null : state.Watermark);
         var counters = new TableCounters(table);
         var mapper = run.SalesMapper!;
         var documents = await LoadSalesDocumentIndexAsync(run, cancellationToken);
@@ -830,14 +1026,18 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
             {
                 counters.Read++;
 
-                // Lines of documents that are not synced sales documents (other source documents)
-                // are skipped before mapping, so their contents can never reject rows.
+                // Invoice lines attach only to synced invoice headers; lines of other source
+                // documents (or keys resolving only to a return) are skipped before mapping.
                 var documentKey = PurchaseRowMapper.KeyOf(row, source.DocumentKey);
-                if (documentKey is not null &&
-                    (!documents.TryGetValue(documentKey, out var known) || (known.Invoice is null && known.Return is null)))
+                if (documentKey is not null)
                 {
-                    counters.Note("non-sales-document");
-                    continue;
+                    documents.TryGetValue(documentKey, out var known);
+                    var (skip, note) = SalesLineDocumentDisposition(known is not null, known?.Invoice is not null, known?.Return is not null);
+                    if (skip)
+                    {
+                        counters.Note(note!);
+                        continue;
+                    }
                 }
 
                 var keyText = PurchaseRowMapper.KeyOf(row, source.KeyColumns);
@@ -857,15 +1057,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
                 }
 
                 var record = mapped.Record!;
-                var ids = documents[record.DocumentSourceKey];
-                if (ids.Invoice is not null && ids.Return is not null)
-                {
-                    counters.Reject("ambiguous-document", record.SourceKey);
-                    AddRejectedLinePair(rejectedPairs, documentKey, keyText);
-                    continue;
-                }
-
-                var documentId = (ids.Invoice ?? ids.Return)!.Value;
+                var documentId = documents[record.DocumentSourceKey].Invoice!.Value;
                 if (mapped.Warning is not null)
                 {
                     counters.Warnings++;
@@ -940,7 +1132,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
                     continue;
                 }
 
-                var documentId = ResolveSalesDocumentId(run, documentKey);
+                var documentId = ResolveSalesInvoiceDocumentId(run, documentKey);
                 if (documentId is not null)
                 {
                     pairs.Add((documentId.Value, lineKey));
@@ -954,18 +1146,33 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         }
     }
 
-    /// <summary>The stored document id of a source key, when the key resolves to exactly one synced sales document type.</summary>
-    private static long? ResolveSalesDocumentId(RunState run, string documentKey)
+    /// <summary>The stored invoice header id of a source key, when a synced invoice header has that key.</summary>
+    private static long? ResolveSalesInvoiceDocumentId(RunState run, string documentKey) =>
+        run.SalesDocumentIndex!.TryGetValue(documentKey, out var ids) ? ids.Invoice : null;
+
+    /// <summary>The stored return header id of a source key, when a synced return header has that key.</summary>
+    private static long? ResolveSalesReturnDocumentId(RunState run, string documentKey) =>
+        run.SalesDocumentIndex!.TryGetValue(documentKey, out var ids) ? ids.Return : null;
+
+    /// <summary>Invoice line attachment: attach to an invoice id; skip unknown keys or return-only keys.</summary>
+    internal static (bool Skip, string? Note) SalesLineDocumentDisposition(bool known, bool hasInvoice, bool hasReturn)
     {
-        var index = run.SalesDocumentIndex!;
-        if (!index.TryGetValue(documentKey, out var ids) || (ids.Invoice is null && ids.Return is null) ||
-            (ids.Invoice is not null && ids.Return is not null))
+        if (!known || (!hasInvoice && !hasReturn))
         {
-            return null;
+            return (true, "non-sales-document");
         }
 
-        return (ids.Invoice ?? ids.Return)!.Value;
+        if (!hasInvoice)
+        {
+            return (true, "non-invoice-document");
+        }
+
+        return (false, null);
     }
+
+    /// <summary>Return line attachment: only a synced return header attaches; everything else is skipped, never rejected.</summary>
+    internal static (bool Skip, string? Note) SalesReturnLineDocumentDisposition(bool known, bool hasReturn) =>
+        known && hasReturn ? (false, null) : (true, "non-return-document");
 
     private static async Task<(int Inserted, int Updated)> UpsertSalesLinesAsync(
         RunState run,
@@ -980,7 +1187,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         cmd.Parameters.AddWithValue("quantities", rows.Select(r => r.Quantity?.ToString(CultureInfo.InvariantCulture)).ToArray());
         cmd.Parameters.AddWithValue("grosses", rows.Select(r => r.GrossAmount.ToString(CultureInfo.InvariantCulture)).ToArray());
         cmd.Parameters.AddWithValue("discounts", rows.Select(r => r.LineDiscount.ToString(CultureInfo.InvariantCulture)).ToArray());
-        cmd.Parameters.AddWithValue("vats", rows.Select(r => r.VatAmount?.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("priceWasNulls", rows.Select(r => r.PriceWasNull ? "true" : "false").ToArray());
         await using (cmd)
         {
             return await ReadCountsAsync(cmd, cancellationToken);
@@ -1001,6 +1208,197 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         cmd.Parameters.AddWithValue("docKeys", pairs.Select(p => p.Document).Distinct(StringComparer.Ordinal).ToArray());
         cmd.Parameters.AddWithValue("keys", pairs.Select(p => p.Key).Distinct(StringComparer.Ordinal).ToArray());
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken));
+    }
+
+    /// <summary>
+    /// Sales return lines. Read from the shared inventory-line table per the map's strategy, but a
+    /// row is stored only when its document key resolves to a synced return header; foreign rows
+    /// (purchase lines, vendor returns, other operations) are skipped before mapping and never
+    /// reject. Lines removed with their return header are counted through the separate cascade.
+    /// </summary>
+    private async Task<SyncTableCounts> SyncSalesReturnLinesAsync(
+        RunState run,
+        string table,
+        SalesReturnLineSource source,
+        CancellationToken cancellationToken)
+    {
+        var state = run.StateOf(table);
+        var plan = IncrementalPlanner.PlanTable(source.Key, source.Change, state, run.IsFullRun || run.ForceFullSales, isDocument: true);
+        if (plan.FullRead)
+        {
+            run.FullSalesReadTables.Add(table);
+        }
+
+        var tracker = new ChangeTracker(source.Change, source.KeyColumns[0], run.ForceFullSales ? null : state.Watermark);
+        var counters = new TableCounters(table);
+        var mapper = run.SalesMapper!;
+        var documents = await LoadSalesDocumentIndexAsync(run, cancellationToken);
+        var rejectedPairs = new List<(string Document, string Key)>();
+
+        await foreach (var page in run.Pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, source.Columns, plan.PageColumn, WithChangePredicate(Array.Empty<MabnaFilter>(), plan)),
+                           cancellationToken))
+        {
+            var batch = new Dictionary<(long Document, string Key), (string DocumentKey, SalesReturnLineRecord Record)>();
+            foreach (var row in page)
+            {
+                counters.Read++;
+
+                // Every row in the shared table whose header is not a synced sales return is
+                // expected (purchase lines, vendor returns, other operations): skip it before
+                // mapping/change/reject counting, never a reject or Data-quality issue.
+                var documentKey = PurchaseRowMapper.KeyOf(row, source.DocumentKey);
+                SalesDocumentIds? known = null;
+                if (documentKey is not null)
+                {
+                    documents.TryGetValue(documentKey, out known);
+                }
+
+                var (skip, note) = SalesReturnLineDocumentDisposition(known is not null, known?.Return is not null);
+                if (skip)
+                {
+                    counters.Note(note!);
+                    continue;
+                }
+
+                var keyText = PurchaseRowMapper.KeyOf(row, source.KeyColumns);
+                if (!tracker.Observe(row))
+                {
+                    counters.Reject("change-marker-invalid", keyText);
+                    AddRejectedLinePair(rejectedPairs, documentKey, keyText);
+                    continue;
+                }
+
+                var mapped = mapper.MapReturnLine(row);
+                if (mapped.RejectReason is not null)
+                {
+                    counters.Reject(mapped.RejectReason, keyText);
+                    AddRejectedLinePair(rejectedPairs, documentKey, keyText);
+                    continue;
+                }
+
+                var record = mapped.Record!;
+                var documentId = known!.Return!.Value;
+                if (mapped.Warning is not null)
+                {
+                    counters.Warnings++;
+                }
+
+                batch[(documentId, record.SourceKey)] = (record.DocumentSourceKey, record);
+            }
+
+            if (batch.Count == 0)
+            {
+                continue;
+            }
+
+            var (inserted, updated) = await UpsertSalesReturnLinesAsync(run, batch, cancellationToken);
+            counters.Inserted += inserted;
+            counters.Updated += updated;
+            await StageSalesReturnLinesAsync(run, batch.Keys, cancellationToken);
+        }
+
+        if (plan.KeyPass)
+        {
+            await StageAllSalesReturnLineKeysAsync(run, source, cancellationToken);
+        }
+
+        counters.EnsureWithinRejectLimit(run.Request.MaxRejectedRows);
+
+        if (plan.KeyPass && rejectedPairs.Count > 0)
+        {
+            counters.Deleted += await DeleteRejectedSalesReturnLinesAsync(run, rejectedPairs, cancellationToken);
+        }
+
+        counters.Deleted += run.CascadedSalesReturnLineDeletes;
+        if (plan.DeleteScope == DeleteScope.AllUnseen)
+        {
+            await using var delete = Cmd(run.Connection, run.Tx, DeleteUnseenSalesReturnLinesSql);
+            counters.Deleted += Convert.ToInt32(await delete.ExecuteScalarAsync(cancellationToken));
+        }
+
+        await SaveStateAsync(run, table, source.Change, tracker.Watermark, plan.FullRead, state, cancellationToken);
+        return counters.ToCounts();
+    }
+
+    private static async Task StageAllSalesReturnLineKeysAsync(
+        RunState run,
+        SalesReturnLineSource source,
+        CancellationToken cancellationToken)
+    {
+        await foreach (var page in run.Pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, [.. source.KeyColumns, .. source.DocumentKey], source.Key, Array.Empty<MabnaFilter>()),
+                           cancellationToken))
+        {
+            var pairs = new List<(long Document, string Key)>();
+            foreach (var row in page)
+            {
+                var documentKey = PurchaseRowMapper.KeyOf(row, source.DocumentKey);
+                var lineKey = PurchaseRowMapper.KeyOf(row, source.KeyColumns);
+                if (documentKey is null || lineKey is null)
+                {
+                    continue;
+                }
+
+                var documentId = ResolveSalesReturnDocumentId(run, documentKey);
+                if (documentId is not null)
+                {
+                    pairs.Add((documentId.Value, lineKey));
+                }
+            }
+
+            if (pairs.Count > 0)
+            {
+                await StageSalesReturnLinesAsync(run, pairs, cancellationToken);
+            }
+        }
+    }
+
+    private static async Task<(int Inserted, int Updated)> UpsertSalesReturnLinesAsync(
+        RunState run,
+        Dictionary<(long Document, string Key), (string DocumentKey, SalesReturnLineRecord Record)> batch,
+        CancellationToken cancellationToken)
+    {
+        var rows = batch.Values.Select(v => v.Record).ToList();
+        var cmd = Cmd(run.Connection, run.Tx, UpsertSalesReturnLineSql);
+        cmd.Parameters.AddWithValue("docs", batch.Keys.Select(k => k.Document.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("keys", rows.Select(r => r.SourceKey).ToArray());
+        cmd.Parameters.AddWithValue("products", rows.Select(r => r.ProductSourceKey).ToArray());
+        cmd.Parameters.AddWithValue("quantities", rows.Select(r => r.Quantity?.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("grosses", rows.Select(r => r.GrossAmount.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("discounts", rows.Select(r => r.LineDiscount.ToString(CultureInfo.InvariantCulture)).ToArray());
+        await using (cmd)
+        {
+            return await ReadCountsAsync(cmd, cancellationToken);
+        }
+    }
+
+    private static async Task<int> DeleteRejectedSalesReturnLinesAsync(
+        RunState run,
+        IReadOnlyList<(string Document, string Key)> pairs,
+        CancellationToken cancellationToken)
+    {
+        if (pairs.Count == 0)
+        {
+            return 0;
+        }
+
+        await using var cmd = Cmd(run.Connection, run.Tx, DeleteRejectedSalesReturnLinesSql);
+        cmd.Parameters.AddWithValue("docKeys", pairs.Select(p => p.Document).Distinct(StringComparer.Ordinal).ToArray());
+        cmd.Parameters.AddWithValue("keys", pairs.Select(p => p.Key).Distinct(StringComparer.Ordinal).ToArray());
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken));
+    }
+
+    private static async Task StageSalesReturnLinesAsync(
+        RunState run,
+        IEnumerable<(long Document, string Key)> pairs,
+        CancellationToken cancellationToken)
+    {
+        var pairList = pairs.ToList();
+        await using var cmd = Cmd(run.Connection, run.Tx, StageSalesReturnLineSql);
+        cmd.Parameters.AddWithValue("docs", pairList.Select(p => p.Document.ToString(CultureInfo.InvariantCulture)).ToArray());
+        cmd.Parameters.AddWithValue("keys", pairList.Select(p => p.Key).ToArray());
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private async Task<Dictionary<string, SalesDocumentIds>> LoadSalesDocumentIndexAsync(RunState run, CancellationToken cancellationToken)
@@ -1539,6 +1937,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         cmd.Parameters.AddWithValue("last_full", (object?)lastFull ?? DBNull.Value);
         cmd.Parameters.AddWithValue("recorded_at", run.Request.StartedAt);
         await cmd.ExecuteNonQueryAsync(cancellationToken);
+        run.RecordState(table, new TableSyncState(watermark, lastFull));
     }
 
     private static async Task<Dictionary<string, TableSyncState>> LoadStatesAsync(
@@ -1655,10 +2054,22 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         /// <summary>Sales lines removed by ON DELETE CASCADE when their header was deleted in this run.</summary>
         public int CascadedSalesLineDeletes { get; set; }
 
+        /// <summary>Sales return lines removed by ON DELETE CASCADE when their return header was deleted in this run.</summary>
+        public int CascadedSalesReturnLineDeletes { get; set; }
+
+        /// <summary>True when the synced sales copy predates the current sales-copy format (forced full read).</summary>
+        public bool ForceFullSales { get; set; }
+
+        /// <summary>Logical sales tables fully read in this run (their signatures are written in the sync transaction).</summary>
+        public HashSet<string> FullSalesReadTables { get; } = new(StringComparer.Ordinal);
+
         public bool IsFullRun => Request.Mode == SyncRunMode.Full;
 
         public TableSyncState StateOf(string table) =>
             states.TryGetValue(table, out var state) ? state : TableSyncState.Unloaded;
+
+        /// <summary>Keeps the in-memory state in step with the row saved in this transaction.</summary>
+        public void RecordState(string table, TableSyncState state) => states[table] = state;
     }
 
     /// <summary>
@@ -1842,6 +2253,7 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         CREATE TEMP TABLE stage_sales_representative (source_key text PRIMARY KEY) ON COMMIT DROP;
         CREATE TEMP TABLE stage_sales_document (doc_type text NOT NULL, source_key text NOT NULL, PRIMARY KEY (doc_type, source_key)) ON COMMIT DROP;
         CREATE TEMP TABLE stage_sales_line (document_id bigint NOT NULL, source_key text NOT NULL, PRIMARY KEY (document_id, source_key)) ON COMMIT DROP;
+        CREATE TEMP TABLE stage_sales_return_line (document_id bigint NOT NULL, source_key text NOT NULL, PRIMARY KEY (document_id, source_key)) ON COMMIT DROP;
         CREATE TEMP TABLE stage_receivable_document (source_key text PRIMARY KEY) ON COMMIT DROP;
         CREATE TEMP TABLE stage_receivable_cheque (source_key text PRIMARY KEY) ON COMMIT DROP;
         """;
@@ -1885,6 +2297,9 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
     private const string StageSalesLineSql =
         "INSERT INTO stage_sales_line (document_id, source_key) SELECT d::bigint, k FROM unnest(@docs::text[], @keys::text[]) AS x(d, k) ON CONFLICT DO NOTHING";
 
+    private const string StageSalesReturnLineSql =
+        "INSERT INTO stage_sales_return_line (document_id, source_key) SELECT d::bigint, k FROM unnest(@docs::text[], @keys::text[]) AS x(d, k) ON CONFLICT DO NOTHING";
+
     private const string StageReceivableDocumentSql =
         "INSERT INTO stage_receivable_document (source_key) SELECT k FROM unnest(@keys::text[]) AS x(k) ON CONFLICT DO NOTHING";
 
@@ -1893,16 +2308,18 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
 
     private const string UpsertPharmacySql = """
         WITH up AS (
-            INSERT INTO mabna.pharmacy (source_key, name_fa, code, is_active_source, synced_at)
-            SELECT k, n, NULLIF(c, ''), NULLIF(a, '')::boolean, @synced_at
-            FROM unnest(@keys::text[], @names::text[], @codes::text[], @actives::text[]) AS x(k, n, c, a)
+            INSERT INTO mabna.pharmacy (source_key, name_fa, code, is_active_source, type_value, synced_at)
+            SELECT k, n, NULLIF(c, ''), NULLIF(a, '')::boolean, NULLIF(t, ''), @synced_at
+            FROM unnest(@keys::text[], @names::text[], @codes::text[], @actives::text[], @types::text[]) AS x(k, n, c, a, t)
             ON CONFLICT (source_key) DO UPDATE
                 SET name_fa = EXCLUDED.name_fa,
                     code = EXCLUDED.code,
                     is_active_source = EXCLUDED.is_active_source,
+                    type_value = EXCLUDED.type_value,
                     synced_at = EXCLUDED.synced_at
-                WHERE (mabna.pharmacy.name_fa, mabna.pharmacy.code, mabna.pharmacy.is_active_source)
-                      IS DISTINCT FROM (EXCLUDED.name_fa, EXCLUDED.code, EXCLUDED.is_active_source)
+                WHERE (mabna.pharmacy.name_fa, mabna.pharmacy.code, mabna.pharmacy.is_active_source,
+                       mabna.pharmacy.type_value)
+                      IS DISTINCT FROM (EXCLUDED.name_fa, EXCLUDED.code, EXCLUDED.is_active_source, EXCLUDED.type_value)
             RETURNING (xmax = 0) AS inserted
         )
         SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
@@ -1963,11 +2380,12 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         WITH up AS (
             INSERT INTO mabna.sales_document
                 (source_key, doc_type, doc_number, pharmacy_source_key, representative_source_key,
-                 doc_date, jalali_year, jalali_month, jalali_day, cancelled, doc_discount, synced_at)
-            SELECT k, t, n, ph, r, d::date, jy::smallint, jm::smallint, jd::smallint, c::boolean, dd::numeric, @synced_at
+                 doc_date, jalali_year, jalali_month, jalali_day, cancelled, doc_discount, tax_amount, synced_at)
+            SELECT k, t, n, ph, r, d::date, jy::smallint, jm::smallint, jd::smallint, c::boolean, dd::numeric, tx::numeric, @synced_at
             FROM unnest(@keys::text[], @types::text[], @numbers::text[], @pharmacies::text[], @representatives::text[],
-                        @dates::text[], @jys::text[], @jms::text[], @jds::text[], @cancelled::text[], @discounts::text[])
-                AS x(k, t, n, ph, r, d, jy, jm, jd, c, dd)
+                        @dates::text[], @jys::text[], @jms::text[], @jds::text[], @cancelled::text[], @discounts::text[],
+                        @taxes::text[])
+                AS x(k, t, n, ph, r, d, jy, jm, jd, c, dd, tx)
             ON CONFLICT (doc_type, source_key) DO UPDATE
                 SET doc_number = EXCLUDED.doc_number,
                     pharmacy_source_key = EXCLUDED.pharmacy_source_key,
@@ -1978,16 +2396,17 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
                     jalali_day = EXCLUDED.jalali_day,
                     cancelled = EXCLUDED.cancelled,
                     doc_discount = EXCLUDED.doc_discount,
+                    tax_amount = EXCLUDED.tax_amount,
                     synced_at = EXCLUDED.synced_at
                 WHERE (mabna.sales_document.doc_number, mabna.sales_document.pharmacy_source_key,
                        mabna.sales_document.representative_source_key, mabna.sales_document.doc_date,
                        mabna.sales_document.jalali_year, mabna.sales_document.jalali_month,
                        mabna.sales_document.jalali_day, mabna.sales_document.cancelled,
-                       mabna.sales_document.doc_discount)
+                       mabna.sales_document.doc_discount, mabna.sales_document.tax_amount)
                       IS DISTINCT FROM
                       (EXCLUDED.doc_number, EXCLUDED.pharmacy_source_key, EXCLUDED.representative_source_key,
                        EXCLUDED.doc_date, EXCLUDED.jalali_year, EXCLUDED.jalali_month, EXCLUDED.jalali_day,
-                       EXCLUDED.cancelled, EXCLUDED.doc_discount)
+                       EXCLUDED.cancelled, EXCLUDED.doc_discount, EXCLUDED.tax_amount)
             RETURNING (xmax = 0) AS inserted
         )
         SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
@@ -2000,7 +2419,8 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
               AND NOT EXISTS (SELECT 1 FROM stage_sales_document s WHERE s.doc_type = p.doc_type AND s.source_key = p.source_key)
             RETURNING p.document_id)
         SELECT (SELECT count(*) FROM gone),
-               (SELECT count(*) FROM mabna.sales_line l WHERE l.document_id IN (SELECT g.document_id FROM gone g))
+               (SELECT count(*) FROM mabna.sales_line l WHERE l.document_id IN (SELECT g.document_id FROM gone g)),
+               (SELECT count(*) FROM mabna.sales_return_line l WHERE l.document_id IN (SELECT g.document_id FROM gone g))
         """;
 
     private const string DeleteRejectedSalesDocumentsSql = """
@@ -2010,28 +2430,31 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
               AND p.source_key = ANY(@keys::text[])
             RETURNING p.document_id)
         SELECT (SELECT count(*) FROM gone),
-               (SELECT count(*) FROM mabna.sales_line l WHERE l.document_id IN (SELECT g.document_id FROM gone g))
+               (SELECT count(*) FROM mabna.sales_line l WHERE l.document_id IN (SELECT g.document_id FROM gone g)),
+               (SELECT count(*) FROM mabna.sales_return_line l WHERE l.document_id IN (SELECT g.document_id FROM gone g))
         """;
 
     private const string UpsertSalesLineSql = """
         WITH up AS (
             INSERT INTO mabna.sales_line
-                (document_id, source_key, product_source_key, quantity, gross_amount, line_discount, vat_amount)
-            SELECT d::bigint, k, pk, q::numeric, g::numeric, ld::numeric, v::numeric
+                (document_id, source_key, product_source_key, quantity, gross_amount, line_discount, vat_amount, price_was_null)
+            SELECT d::bigint, k, pk, q::numeric, g::numeric, ld::numeric, NULL::numeric, pwn::boolean
             FROM unnest(@docs::text[], @keys::text[], @products::text[], @quantities::text[], @grosses::text[],
-                        @discounts::text[], @vats::text[])
-                AS x(d, k, pk, q, g, ld, v)
+                        @discounts::text[], @priceWasNulls::text[])
+                AS x(d, k, pk, q, g, ld, pwn)
             ON CONFLICT (document_id, source_key) DO UPDATE
                 SET product_source_key = EXCLUDED.product_source_key,
                     quantity = EXCLUDED.quantity,
                     gross_amount = EXCLUDED.gross_amount,
                     line_discount = EXCLUDED.line_discount,
-                    vat_amount = EXCLUDED.vat_amount
+                    vat_amount = NULL,
+                    price_was_null = EXCLUDED.price_was_null
                 WHERE (mabna.sales_line.product_source_key, mabna.sales_line.quantity,
-                       mabna.sales_line.gross_amount, mabna.sales_line.line_discount, mabna.sales_line.vat_amount)
+                       mabna.sales_line.gross_amount, mabna.sales_line.line_discount,
+                       mabna.sales_line.vat_amount, mabna.sales_line.price_was_null)
                       IS DISTINCT FROM
                       (EXCLUDED.product_source_key, EXCLUDED.quantity, EXCLUDED.gross_amount,
-                       EXCLUDED.line_discount, EXCLUDED.vat_amount)
+                       EXCLUDED.line_discount, NULL::numeric, EXCLUDED.price_was_null)
             RETURNING (xmax = 0) AS inserted
         )
         SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
@@ -2050,7 +2473,48 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
             DELETE FROM mabna.sales_line l
             WHERE l.source_key = ANY(@keys::text[])
               AND l.document_id IN (SELECT d.document_id FROM mabna.sales_document d
-                                    WHERE d.source_key = ANY(@docKeys::text[]))
+                                    WHERE d.doc_type = 'invoice' AND d.source_key = ANY(@docKeys::text[]))
+            RETURNING 1)
+        SELECT count(*) FROM gone
+        """;
+
+    private const string UpsertSalesReturnLineSql = """
+        WITH up AS (
+            INSERT INTO mabna.sales_return_line
+                (document_id, source_key, product_source_key, quantity, gross_amount, line_discount)
+            SELECT d::bigint, k, pk, q::numeric, g::numeric, ld::numeric
+            FROM unnest(@docs::text[], @keys::text[], @products::text[], @quantities::text[], @grosses::text[],
+                        @discounts::text[])
+                AS x(d, k, pk, q, g, ld)
+            ON CONFLICT (document_id, source_key) DO UPDATE
+                SET product_source_key = EXCLUDED.product_source_key,
+                    quantity = EXCLUDED.quantity,
+                    gross_amount = EXCLUDED.gross_amount,
+                    line_discount = EXCLUDED.line_discount
+                WHERE (mabna.sales_return_line.product_source_key, mabna.sales_return_line.quantity,
+                       mabna.sales_return_line.gross_amount, mabna.sales_return_line.line_discount)
+                      IS DISTINCT FROM
+                      (EXCLUDED.product_source_key, EXCLUDED.quantity, EXCLUDED.gross_amount,
+                       EXCLUDED.line_discount)
+            RETURNING (xmax = 0) AS inserted
+        )
+        SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted) FROM up
+        """;
+
+    private const string DeleteUnseenSalesReturnLinesSql = """
+        WITH gone AS (
+            DELETE FROM mabna.sales_return_line l
+            WHERE NOT EXISTS (SELECT 1 FROM stage_sales_return_line s WHERE s.document_id = l.document_id AND s.source_key = l.source_key)
+            RETURNING 1)
+        SELECT count(*) FROM gone
+        """;
+
+    private const string DeleteRejectedSalesReturnLinesSql = """
+        WITH gone AS (
+            DELETE FROM mabna.sales_return_line l
+            WHERE l.source_key = ANY(@keys::text[])
+              AND l.document_id IN (SELECT d.document_id FROM mabna.sales_document d
+                                    WHERE d.doc_type = 'return' AND d.source_key = ANY(@docKeys::text[]))
             RETURNING 1)
         SELECT count(*) FROM gone
         """;
@@ -2153,6 +2617,9 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
         "SET pharmacy_id = (SELECT p.pharmacy_id FROM mabna.pharmacy p WHERE p.source_key = c.pharmacy_source_key) " +
         "WHERE c.pharmacy_id IS DISTINCT FROM (SELECT p.pharmacy_id FROM mabna.pharmacy p WHERE p.source_key = c.pharmacy_source_key)",
         "UPDATE mabna.sales_line l " +
+        "SET product_id = (SELECT pr.product_id FROM mabna.product pr WHERE pr.source_key = l.product_source_key) " +
+        "WHERE l.product_id IS DISTINCT FROM (SELECT pr.product_id FROM mabna.product pr WHERE pr.source_key = l.product_source_key)",
+        "UPDATE mabna.sales_return_line l " +
         "SET product_id = (SELECT pr.product_id FROM mabna.product pr WHERE pr.source_key = l.product_source_key) " +
         "WHERE l.product_id IS DISTINCT FROM (SELECT pr.product_id FROM mabna.product pr WHERE pr.source_key = l.product_source_key)",
     ];
@@ -2394,6 +2861,13 @@ public sealed class SyncRunner(NpgsqlDataSource dataSource, IMabnaReader reader)
     /// </summary>
     private const string DetachSalesLineProductSql = """
         UPDATE mabna.sales_line SET product_id = NULL
+        WHERE product_id IN (SELECT p.product_id FROM mabna.product p
+                             WHERE NOT EXISTS (SELECT 1 FROM stage_product s WHERE s.source_key = p.source_key))
+        """;
+
+    /// <summary>The sales_return_line twin of <see cref="DetachSalesLineProductSql"/> for the same product delete set.</summary>
+    private const string DetachSalesReturnLineProductSql = """
+        UPDATE mabna.sales_return_line SET product_id = NULL
         WHERE product_id IN (SELECT p.product_id FROM mabna.product p
                              WHERE NOT EXISTS (SELECT 1 FROM stage_product s WHERE s.source_key = p.source_key))
         """;

@@ -45,7 +45,7 @@ public static class DataQualitySql
     private const string SalesLineFrom = "mabna.sales_line l JOIN mabna.sales_document d ON d.document_id = l.document_id";
 
     /// <summary>The twenty-four rules MV1–MV5, DU1–DU2, BR1–BR6, PI1, DT1–DT5, QT1 and AM1–AM4 in the data-model order,
-    /// then the four Phase 8 rules. The Phase 6 additions (MV5, DU2, BR4–BR6, DT3–DT5, AM4) cover the synced payables, cheques and payments.</summary>
+    /// then the Phase 8 rules (the four spec 010 rules and spec 011's SLP2). The Phase 6 additions (MV5, DU2, BR4–BR6, DT3–DT5, AM4) cover the synced payables, cheques and payments.</summary>
     public static IReadOnlyList<DataQualityRule> Rules { get; } =
     [
         Document("MV1", "missing-values", "number", "missing",
@@ -185,6 +185,8 @@ public static class DataQualitySql
             "NOT c.cancelled AND (" +
             "(@chequePharmacyMapped AND c.pharmacy_source_key IS NULL) OR " +
             "(c.pharmacy_source_key IS NOT NULL AND c.pharmacy_id IS NULL))"),
+        SalesLine("SLP2", DataQualityCatalog.SalesLineNullPrice, "price", "null-price",
+            "NOT d.cancelled AND l.price_was_null"),
     ];
 
     private static DataQualityRule Document(string id, string issueType, string field, string reason, string from, string where) =>

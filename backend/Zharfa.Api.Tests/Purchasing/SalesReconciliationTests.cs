@@ -1,6 +1,8 @@
 namespace Zharfa.Api.Tests.Purchasing;
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Zharfa.Api.Mabna.Sync;
 using Zharfa.Api.Purchasing;
 
 /// <summary>
@@ -327,5 +329,587 @@ public class SalesReconciliationTests
         Assert.True(call >= 0, "the system totals read is missing");
         var guard = text.LastIndexOf("anyComparable", call, StringComparison.Ordinal);
         Assert.True(guard >= 0, "the system totals read must be guarded by anyComparable");
+    }
+    // ---- spec 011 header tax, independent return lines, stale copy and product-filter VAT ----
+
+    private static SourceMap MergedExampleMap(Action<JsonObject>? edit = null, bool confirmed = false)
+    {
+        var purchase = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "example", "purchase-source-map.example.json")))!.AsObject();
+        var sales = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "example", "sales-source-map.example.json")))!.AsObject();
+        var entities = purchase["entities"]!.AsObject();
+        foreach (var (name, entity) in sales["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        purchase["salesDiscountBasis"] = sales["salesDiscountBasis"]!.DeepClone();
+        purchase["productMaster"] = sales["productMaster"]!.DeepClone();
+        purchase["customerTypes"] = sales["customerTypes"]!.DeepClone();
+        if (confirmed)
+        {
+            ConfirmAllStatuses(purchase);
+        }
+
+        edit?.Invoke(purchase);
+        var result = SourceMap.Parse(purchase.ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        return result.Map!;
+    }
+
+    private static void ConfirmAllStatuses(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                if (obj["status"] is JsonValue value && value.TryGetValue<string>(out var status) &&
+                    status == "candidate")
+                {
+                    obj["status"] = "confirmed";
+                }
+
+                foreach (var property in obj.ToList())
+                {
+                    ConfirmAllStatuses(property.Value);
+                }
+
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                {
+                    ConfirmAllStatuses(item);
+                }
+
+                break;
+        }
+    }
+
+    [Fact]
+    public void A_product_filter_records_vat_unavailable_and_keeps_the_other_four_metrics_available()
+    {
+        var map = MergedExampleMap();
+
+        var product = SalesReconciliation.MetricReasons(map, isProduction: false, "lineAndDocument", copyCurrent: true, "product");
+        Assert.Equal(SalesReconcileMetrics.All.Count, product.Count);
+        Assert.Equal(SalesMetricAvailability.SourceItemUnmapped, product[4]);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Null(product[i]);
+        }
+
+        // No filter and a pharmacy filter select whole documents, so header tax (VAT) stays comparable.
+        Assert.All(SalesReconciliation.MetricReasons(map, false, "lineAndDocument", true, "none"), Assert.Null);
+        Assert.All(SalesReconciliation.MetricReasons(map, false, "lineAndDocument", true, "pharmacy"), Assert.Null);
+    }
+
+    [Fact]
+    public void A_product_filter_run_is_not_pass_and_exits_one()
+    {
+        var reasons = SalesReconciliation.MetricReasons(
+            MergedExampleMap(), isProduction: false, "lineAndDocument", copyCurrent: true, filterKind: "product");
+        var results = SalesReconcileMetrics.All
+            .Select((metric, i) => ReconciliationComparator.Compare(
+                metric, reasons[i] is null ? 1m : null, reasons[i] is null ? 1m : null, reasons[i]))
+            .ToList();
+        var report = new ReconciliationReport("1404-01", "product", "501", "lineAndDocument", "demo", results, StrictUnavailable: true);
+
+        Assert.Equal(ReconcileOutcome.Unavailable, results[4].Outcome);
+        Assert.Equal(ReconcileOutcome.Pass, results[0].Outcome);
+        Assert.Equal(ReconcileOutcome.Unavailable, report.Outcome);
+        Assert.True(report.SignOffBlocked);
+        Assert.Equal(1, report.ExitCode);
+    }
+
+    [Fact]
+    public void A_stale_copy_marks_all_five_metrics_resync_required_and_not_pass()
+    {
+        var map = MergedExampleMap();
+        var reasons = SalesReconciliation.MetricReasons(map, isProduction: false, "lineAndDocument", copyCurrent: false, "none");
+
+        Assert.All(reasons, reason => Assert.Equal(SalesMetricAvailability.ResyncRequired, reason));
+
+        var results = SalesReconcileMetrics.All
+            .Select((metric, i) => ReconciliationComparator.Compare(metric, null, null, reasons[i]))
+            .ToList();
+        var report = new ReconciliationReport("1404-01", "none", null, "lineAndDocument", "demo", results, StrictUnavailable: true);
+
+        Assert.All(results, result =>
+        {
+            Assert.Equal(ReconcileOutcome.Unavailable, result.Outcome);
+            Assert.Equal(SalesMetricAvailability.ResyncRequired, result.UnavailableReason);
+        });
+        Assert.Equal(ReconcileOutcome.Unavailable, report.Outcome);
+        Assert.True(report.SignOffBlocked);
+        Assert.Equal(1, report.ExitCode);
+    }
+
+    [Fact]
+    public void An_unverified_return_tax_blanks_only_vat_in_availability()
+    {
+        var purchase = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "example", "purchase-source-map.example.json")))!.AsObject();
+        var sales = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "example", "sales-source-map.example.json")))!.AsObject();
+        var entities = purchase["entities"]!.AsObject();
+        foreach (var (name, entity) in sales["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        purchase["salesDiscountBasis"] = sales["salesDiscountBasis"]!.DeepClone();
+        purchase["productMaster"] = sales["productMaster"]!.DeepClone();
+        purchase["customerTypes"] = sales["customerTypes"]!.DeepClone();
+        purchase["entities"]!["salesReturn"]!["tax"]!["status"] = "unknown";
+        var map = SourceMap.Parse(purchase.ToJsonString()).Map!;
+
+        var reasons = SalesReconciliation.MetricReasons(map, isProduction: false, "lineAndDocument", copyCurrent: true, "none");
+
+        Assert.Equal(SalesMetricAvailability.SourceItemUnverified, reasons[4]);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Null(reasons[i]);
+        }
+    }
+
+    [Fact]
+    public void The_source_side_reads_invoice_and_return_lines_independently_and_shares_no_sql()
+    {
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "SalesReconciliation.cs"));
+
+        Assert.Contains("ReadInvoiceLinesAsync(", text, StringComparison.Ordinal);
+        Assert.Contains("ReadReturnLinesAsync(", text, StringComparison.Ordinal);
+        Assert.Contains("mapping.SalesReturnLine", text, StringComparison.Ordinal);
+        Assert.Contains("mapper.MapReturnLine", text, StringComparison.Ordinal);
+        Assert.Contains("mapping.SalesInvoice!.Tax is not null && mapping.SalesReturn!.Tax is not null", text, StringComparison.Ordinal);
+        Assert.Contains("documentKey is null || !returnKeys.Contains(documentKey)", text, StringComparison.Ordinal);
+        Assert.Contains("documentKey is not null && !invoiceKeys.Contains(documentKey)", text, StringComparison.Ordinal);
+        Assert.Contains("SalesCopyStateReader.ReadAsync", text, StringComparison.Ordinal);
+        Assert.Contains("reader.IsDBNull(4)", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("ReadSalesCopyFormatAsync", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("StoredDataSql", text, StringComparison.Ordinal);
+
+        // Source reads go through IMabnaReader/KeysetPager, never SQL on the synced line tables,
+        // and share no SQL with the system-side fn_sales_totals call.
+        Assert.DoesNotContain("mabna.sales_line", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("mabna.sales_return_line", text, StringComparison.Ordinal);
+        var from = text.IndexOf("private async Task<Totals?> ReadSourceTotalsAsync(", StringComparison.Ordinal);
+        var to = text.IndexOf("private static async Task<List<SalesDocumentRecord>> ReadHeadersAsync(", from, StringComparison.Ordinal);
+        Assert.True(from >= 0 && to > from);
+        var sourceRead = text[from..to];
+        Assert.DoesNotContain("fn_sales_totals", sourceRead, StringComparison.Ordinal);
+        Assert.Contains("ReadPagesAsync(", text, StringComparison.Ordinal);
+    }
+
+
+    // ---- spec 011 T048–T050: per-table signatures and map-reason precedence in reconcile sales ----
+
+    private static SourceMap Release1OnlyMergedMap()
+    {
+        var purchase = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "example", "purchase-source-map.example.json")))!.AsObject();
+        var result = SourceMap.Parse(purchase.ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        return result.Map!;
+    }
+
+    private static IReadOnlyDictionary<string, string> Snapshot(SourceMap map, bool isProduction) =>
+        SalesCopySignatures.Build(new SalesMapping(map, isProduction));
+
+    private static IReadOnlyDictionary<string, string> FullSync(
+        SourceMap map, IReadOnlyDictionary<string, string>? saved, bool isProduction) =>
+        SalesCopySignatures.UpdateAfterFullReads(
+            saved, new SalesMapping(map, isProduction), SalesCopySignatures.Tables);
+
+    [Fact]
+    public void A_release1_only_map_with_a_stale_marker_reports_map_reasons_not_resync_required()
+    {
+        var map = Release1OnlyMergedMap();
+        var copy = new SalesCopyState(
+            CopyCurrent: false,
+            SavedSignatures: new Dictionary<string, string>());
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: false, "lineAndDocument", copyCurrent: false, filterKind: "none", copyState: copy);
+
+        Assert.All(reasons, reason => Assert.Equal(SalesMetricAvailability.SourceItemUnmapped, reason));
+        Assert.DoesNotContain(SalesMetricAvailability.ResyncRequired, reasons);
+    }
+
+    [Fact]
+    public void Confirming_return_tax_after_sync_marks_vat_unavailable_with_resync_required_and_exits_one()
+    {
+        var before = MergedExampleMap(root => root["entities"]!["salesReturn"]!["tax"]!["status"] = "unknown");
+        var saved = Snapshot(before, isProduction: false);
+        var map = MergedExampleMap();
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: false, "lineAndDocument", copyCurrent: true, filterKind: "none", copyState: copy);
+
+        Assert.Equal(SalesMetricAvailability.ResyncRequired, reasons[4]);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Null(reasons[i]);
+        }
+
+        var results = SalesReconcileMetrics.All
+            .Select((metric, i) => ReconciliationComparator.Compare(
+                metric, reasons[i] is null ? 1m : null, reasons[i] is null ? 1m : null, reasons[i]))
+            .ToList();
+        var report = new ReconciliationReport("1404-01", "none", null, "lineAndDocument", "demo", results, StrictUnavailable: true);
+
+        Assert.Equal(ReconcileOutcome.Pass, results[0].Outcome);
+        Assert.Equal(ReconcileOutcome.Unavailable, results[4].Outcome);
+        Assert.Equal(SalesMetricAvailability.ResyncRequired, results[4].UnavailableReason);
+        Assert.Equal(ReconcileOutcome.Unavailable, report.Outcome);
+        Assert.Equal(1, report.ExitCode);
+
+        // After the forced full sync the signatures match and VAT is available again.
+        var syncedCopy = new SalesCopyState(
+            CopyCurrent: true, SavedSignatures: FullSync(map, saved, isProduction: false));
+        var afterSync = SalesReconciliation.MetricReasons(
+            map, isProduction: false, "lineAndDocument", copyCurrent: true, filterKind: "none", copyState: syncedCopy);
+        Assert.All(afterSync, reason => Assert.Null(reason));
+    }
+
+    [Fact]
+    public void A_newly_usable_return_line_marks_only_net_family_metrics_resync_required()
+    {
+        var before = MergedExampleMap(root => root["entities"]!["salesReturnLine"]!["status"] = "unknown");
+        var saved = Snapshot(before, isProduction: false);
+        var map = MergedExampleMap();
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: false, "lineAndDocument", copyCurrent: true, filterKind: "none", copyState: copy);
+
+        Assert.All(reasons.Take(4), reason => Assert.Equal(SalesMetricAvailability.ResyncRequired, reason));
+        Assert.Null(reasons[4]); // VAT stays available
+    }
+
+    [Fact]
+    public void Reconcile_and_overview_use_the_same_evaluation_and_saved_columns_never_leak()
+    {
+        var before = MergedExampleMap(root => root["entities"]!["salesInvoice"]!["tax"]!["status"] = "unknown");
+        var saved = Snapshot(before, isProduction: false);
+        var map = MergedExampleMap();
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+
+        var reconcileReasons = SalesReconciliation.MetricReasons(
+            map, isProduction: false, "lineAndDocument", copyCurrent: true, filterKind: "none", copyState: copy);
+        var availability = SalesMetricAvailability.Evaluate(
+            map, isProduction: false, hasSucceededSync: true,
+            salesBasis: SalesDiscountBasis.LineAndDocument, copyCurrent: true, copy: copy);
+
+        Assert.Equal(
+            availability[SalesMetricAvailability.FigureVat],
+            reconcileReasons[SalesReconcileMetrics.All.ToList().IndexOf(SalesReconcileMetrics.Vat)]);
+        Assert.Equal(
+            availability[SalesMetricAvailability.FigureNet],
+            reconcileReasons[SalesReconcileMetrics.All.ToList().IndexOf(SalesReconcileMetrics.Net)]);
+        Assert.Equal(SalesMetricAvailability.ResyncRequired, reconcileReasons[4]);
+        Assert.Null(reconcileReasons[0]);
+
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "SalesReconciliation.cs"));
+        Assert.Contains("SalesMetricAvailability.Evaluate", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SavedSignatures", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sim", copy.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_reconciliation_reads_the_saved_copy_state_through_the_reader()
+    {
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "SalesReconciliation.cs"));
+        Assert.Contains("SalesCopyStateReader.ReadAsync", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("StoredDataSql", text, StringComparison.Ordinal);
+    }
+
+    // ---- spec 011 T052/T053: filter key dependency and signature lifecycle ----
+
+    private static IReadOnlyList<MetricComparison> CompareWithReasons(
+        IReadOnlyList<string?> reasons, IReadOnlyList<string>? metrics = null)
+    {
+        var names = metrics ?? SalesReconcileMetrics.All;
+        return names.Select((metric, i) => ReconciliationComparator.Compare(
+                metric, 0m, 1_000m, reasons[i]))
+            .ToList();
+    }
+
+    private static void AssertNotPassNoMismatchExitOne(IReadOnlyList<MetricComparison> results)
+    {
+        Assert.DoesNotContain(results, r => r.Outcome == ReconcileOutcome.Mismatch);
+        var report = new ReconciliationReport(
+            "1404-01", "pharmacy", "P1", "lineAndDocument", "production", results, StrictUnavailable: true);
+        Assert.NotEqual(ReconcileOutcome.Pass, report.Outcome);
+        Assert.True(report.SignOffBlocked);
+        Assert.Equal(1, report.ExitCode);
+    }
+
+    [Theory]
+    [InlineData("pharmacy", "salesInvoice", "pharmacyKey")]
+    [InlineData("pharmacy", "salesReturn", "pharmacyKey")]
+    [InlineData("product", "salesLine", "productKey")]
+    [InlineData("product", "salesReturnLine", "productKey")]
+    public void A_filtered_reconciliation_candidate_key_is_unavailable_with_map_reason_and_no_mismatch(
+        string filterKind, string entity, string field)
+    {
+        var map = MergedExampleMap(
+            root => root["entities"]![entity]![field]!["status"] = "candidate",
+            confirmed: true);
+        var saved = SalesCopySignatures.Build(new SalesMapping(map, isProduction: true));
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: true, "lineAndDocument", copyCurrent: true, filterKind, copy);
+
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(SalesMetricAvailability.SourceItemUnverified, reasons[i]);
+        }
+
+        Assert.Equal(
+            filterKind == "product"
+                ? SalesMetricAvailability.SourceItemUnmapped
+                : SalesMetricAvailability.SourceItemUnverified,
+            reasons[4]);
+        AssertNotPassNoMismatchExitOne(CompareWithReasons(reasons));
+    }
+
+    [Theory]
+    [InlineData("pharmacy", "salesInvoice", "pharmacyKey")]
+    [InlineData("pharmacy", "salesReturn", "pharmacyKey")]
+    [InlineData("product", "salesLine", "productKey")]
+    [InlineData("product", "salesReturnLine", "productKey")]
+    public void A_filter_key_confirmed_after_a_sync_that_omitted_it_is_resync_required_and_no_mismatch(
+        string filterKind, string entity, string field)
+    {
+        var before = MergedExampleMap(
+            root => root["entities"]![entity]![field]!["status"] = "candidate",
+            confirmed: true);
+        var saved = SalesCopySignatures.Build(new SalesMapping(before, isProduction: true));
+        var map = MergedExampleMap(confirmed: true);
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: true, "lineAndDocument", copyCurrent: true, filterKind, copy);
+
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(SalesMetricAvailability.ResyncRequired, reasons[i]);
+        }
+
+        Assert.Equal(
+            filterKind == "product"
+                ? SalesMetricAvailability.SourceItemUnmapped
+                : SalesMetricAvailability.ResyncRequired,
+            reasons[4]);
+        AssertNotPassNoMismatchExitOne(CompareWithReasons(reasons));
+
+        // After the forced full sync writes the signatures, pharmacy has all five available and
+        // product has four available with VAT still unavailable under a product filter.
+        var afterSyncSaved = SalesCopySignatures.UpdateAfterFullReads(
+            saved, new SalesMapping(map, isProduction: true), SalesCopySignatures.Tables);
+        var afterSync = new SalesCopyState(CopyCurrent: true, SavedSignatures: afterSyncSaved);
+        var afterReasons = SalesReconciliation.MetricReasons(
+            map, isProduction: true, "lineAndDocument", copyCurrent: true, filterKind, afterSync);
+
+        if (filterKind == "pharmacy")
+        {
+            Assert.All(afterReasons, Assert.Null);
+        }
+        else
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                Assert.Null(afterReasons[i]);
+            }
+
+            Assert.Equal(SalesMetricAvailability.SourceItemUnmapped, afterReasons[4]);
+        }
+    }
+
+    [Fact]
+    public void An_unfiltered_reconciliation_ignores_the_filter_key_item_state()
+    {
+        // Candidate (unusable in production) header/line key items do not affect an unfiltered run.
+        var candidate = MergedExampleMap(
+            root =>
+            {
+                root["entities"]!["salesInvoice"]!["pharmacyKey"]!["status"] = "candidate";
+                root["entities"]!["salesLine"]!["productKey"]!["status"] = "candidate";
+            },
+            confirmed: true);
+        var candidateCopy = new SalesCopyState(
+            CopyCurrent: true,
+            SavedSignatures: SalesCopySignatures.Build(new SalesMapping(candidate, isProduction: true)));
+        Assert.All(
+            SalesReconciliation.MetricReasons(
+                candidate, isProduction: true, "lineAndDocument", copyCurrent: true, "none", candidateCopy),
+            Assert.Null);
+
+        // A key confirmed after a sync that omitted it leaves the unfiltered metrics available.
+        var before = MergedExampleMap(
+            root =>
+            {
+                root["entities"]!["salesInvoice"]!["pharmacyKey"]!["status"] = "candidate";
+                root["entities"]!["salesLine"]!["productKey"]!["status"] = "candidate";
+            },
+            confirmed: true);
+        var saved = SalesCopySignatures.Build(new SalesMapping(before, isProduction: true));
+        var map = MergedExampleMap(confirmed: true);
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+        Assert.All(
+            SalesReconciliation.MetricReasons(
+                map, isProduction: true, "lineAndDocument", copyCurrent: true, "none", copy),
+            Assert.Null);
+    }
+
+    // ---- spec 011 T059: each filter ignores the other filter's unusable key ----
+
+    private static IReadOnlyList<MetricComparison> CompareAvailableOrUnavailable(IReadOnlyList<string?> reasons) =>
+        SalesReconcileMetrics.All.Select((metric, i) => ReconciliationComparator.Compare(
+                metric, reasons[i] is null ? 1m : null, reasons[i] is null ? 1m : null, reasons[i]))
+            .ToList();
+
+    [Theory]
+    [InlineData("salesInvoice")]
+    [InlineData("salesReturn")]
+    public void A_product_filter_ignores_an_unusable_header_pharmacy_key(string entity)
+    {
+        var map = MergedExampleMap(
+            root => root["entities"]![entity]!["pharmacyKey"]!["status"] = "candidate",
+            confirmed: true);
+        var copy = new SalesCopyState(
+            CopyCurrent: true,
+            SavedSignatures: SalesCopySignatures.Build(new SalesMapping(map, isProduction: true)));
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: true, "lineAndDocument", copyCurrent: true, filterKind: "product", copy);
+
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Null(reasons[i]);
+        }
+
+        Assert.Equal(SalesMetricAvailability.SourceItemUnmapped, reasons[4]);
+        AssertNotPassNoMismatchExitOne(CompareAvailableOrUnavailable(reasons));
+    }
+
+    [Theory]
+    [InlineData("salesInvoice")]
+    [InlineData("salesReturn")]
+    public void A_product_filter_ignores_a_newly_confirmed_header_pharmacy_key_signature(string entity)
+    {
+        var before = MergedExampleMap(
+            root => root["entities"]![entity]!["pharmacyKey"]!["status"] = "candidate",
+            confirmed: true);
+        var saved = SalesCopySignatures.Build(new SalesMapping(before, isProduction: true));
+        var map = MergedExampleMap(confirmed: true);
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: true, "lineAndDocument", copyCurrent: true, filterKind: "product", copy);
+
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Null(reasons[i]);
+        }
+
+        Assert.Equal(SalesMetricAvailability.SourceItemUnmapped, reasons[4]);
+        AssertNotPassNoMismatchExitOne(CompareAvailableOrUnavailable(reasons));
+    }
+
+    [Theory]
+    [InlineData("salesInvoice")]
+    [InlineData("salesReturn")]
+    public void A_product_filter_ignores_a_changed_header_pharmacy_key_signature(string entity)
+    {
+        var before = MergedExampleMap(confirmed: true);
+        var saved = SalesCopySignatures.Build(new SalesMapping(before, isProduction: true));
+        var map = MergedExampleMap(
+            root => root["entities"]![entity]!["pharmacyKey"]!["column"] = "SimPharmacyId2",
+            confirmed: true);
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: true, "lineAndDocument", copyCurrent: true, filterKind: "product", copy);
+
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Null(reasons[i]);
+        }
+
+        Assert.Equal(SalesMetricAvailability.SourceItemUnmapped, reasons[4]);
+        AssertNotPassNoMismatchExitOne(CompareAvailableOrUnavailable(reasons));
+    }
+
+    [Theory]
+    [InlineData("salesLine")]
+    [InlineData("salesReturnLine")]
+    public void A_pharmacy_filter_ignores_an_unusable_line_product_key(string entity)
+    {
+        var map = MergedExampleMap(
+            root => root["entities"]![entity]!["productKey"]!["status"] = "candidate",
+            confirmed: true);
+        var copy = new SalesCopyState(
+            CopyCurrent: true,
+            SavedSignatures: SalesCopySignatures.Build(new SalesMapping(map, isProduction: true)));
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: true, "lineAndDocument", copyCurrent: true, filterKind: "pharmacy", copy);
+
+        Assert.All(reasons, Assert.Null);
+        var report = new ReconciliationReport(
+            "1404-01", "pharmacy", "P1", "lineAndDocument", "production",
+            CompareAvailableOrUnavailable(reasons), StrictUnavailable: true);
+        Assert.Equal(ReconcileOutcome.Pass, report.Outcome);
+        Assert.False(report.SignOffBlocked);
+        Assert.Equal(0, report.ExitCode);
+    }
+
+    [Theory]
+    [InlineData("salesLine")]
+    [InlineData("salesReturnLine")]
+    public void A_pharmacy_filter_ignores_a_newly_confirmed_line_product_key_signature(string entity)
+    {
+        var before = MergedExampleMap(
+            root => root["entities"]![entity]!["productKey"]!["status"] = "candidate",
+            confirmed: true);
+        var saved = SalesCopySignatures.Build(new SalesMapping(before, isProduction: true));
+        var map = MergedExampleMap(confirmed: true);
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: true, "lineAndDocument", copyCurrent: true, filterKind: "pharmacy", copy);
+
+        Assert.All(reasons, Assert.Null);
+        var report = new ReconciliationReport(
+            "1404-01", "pharmacy", "P1", "lineAndDocument", "production",
+            CompareAvailableOrUnavailable(reasons), StrictUnavailable: true);
+        Assert.Equal(ReconcileOutcome.Pass, report.Outcome);
+        Assert.Equal(0, report.ExitCode);
+    }
+
+    [Theory]
+    [InlineData("salesLine")]
+    [InlineData("salesReturnLine")]
+    public void A_pharmacy_filter_ignores_a_changed_line_product_key_signature(string entity)
+    {
+        var before = MergedExampleMap(confirmed: true);
+        var saved = SalesCopySignatures.Build(new SalesMapping(before, isProduction: true));
+        var map = MergedExampleMap(
+            root => root["entities"]![entity]!["productKey"]!["column"] = "SimProductId2",
+            confirmed: true);
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+
+        var reasons = SalesReconciliation.MetricReasons(
+            map, isProduction: true, "lineAndDocument", copyCurrent: true, filterKind: "pharmacy", copy);
+
+        Assert.All(reasons, Assert.Null);
+        var report = new ReconciliationReport(
+            "1404-01", "pharmacy", "P1", "lineAndDocument", "production",
+            CompareAvailableOrUnavailable(reasons), StrictUnavailable: true);
+        Assert.Equal(ReconcileOutcome.Pass, report.Outcome);
+        Assert.Equal(0, report.ExitCode);
     }
 }

@@ -269,6 +269,8 @@ export interface SalesTotals {
   vat: string | null;
   vatInvoice: string | null;
   vatReturn: string | null;
+  /** Net sales + net header tax (invoice header tax − return header tax); null when net or VAT is unavailable. */
+  withTax: string | null;
   /**
    * There is deliberately no pre-discount field: none is displayed, and a pre-discount
    * amount, were one ever needed, is computed server-side, invoice-only (invoice gross
@@ -308,6 +310,8 @@ export interface SalesOverview {
   /** The sales discount basis in use, from the map's salesDiscountBasis value. */
   discountBasis: string | null;
   totals: SalesTotals;
+  /** Server-computed net sales from known non-pharmacy (other/staff) customers; null when unavailable. */
+  nonPharmacyNet: string | null;
   comparison: SalesComparison | null;
   trend: SalesTrendPoint[];
   activePharmacies: number | null;

@@ -143,6 +143,37 @@ public class SalesLineProductDetachTests
     }
 
     [Fact]
+    public void The_product_delete_path_detaches_and_relink_restores_sales_return_lines_too()
+    {
+        var invoiceDetach = Runner.IndexOf("Cmd(run.Connection, run.Tx, DetachSalesLineProductSql)", StringComparison.Ordinal);
+        var returnDetach = Runner.IndexOf("Cmd(run.Connection, run.Tx, DetachSalesReturnLineProductSql)", StringComparison.Ordinal);
+        var productDelete = Runner.IndexOf("Cmd(run.Connection, run.Tx, DeleteProductSql)", StringComparison.Ordinal);
+
+        Assert.True(invoiceDetach >= 0 && returnDetach > invoiceDetach && productDelete > returnDetach,
+            "the sales_return_line detach must run beside the sales_line detach before the product delete");
+        Assert.Equal(1, CountOccurrences(Runner, "Cmd(run.Connection, run.Tx, DetachSalesReturnLineProductSql)"));
+        Assert.Equal(1, CountOccurrences(Runner, "private const string DetachSalesReturnLineProductSql"));
+
+        var invoiceBody = Normalize(SqlConstBody(Runner, "DetachSalesLineProductSql"));
+        var returnBody = Normalize(SqlConstBody(Runner, "DetachSalesReturnLineProductSql"));
+        Assert.Equal(invoiceBody.Replace("sales_line", "sales_return_line"), returnBody);
+        Assert.StartsWith("UPDATE mabna.sales_return_line SET product_id = NULL", returnBody);
+
+        // Relink restores the product id for both line tables from product_source_key.
+        Assert.Contains("\"UPDATE mabna.sales_return_line l \" +", Runner);
+        Assert.Contains("\"UPDATE mabna.sales_line l \" +", Runner);
+        Assert.Equal(2, CountOccurrences(Runner,
+            "\"SET product_id = (SELECT pr.product_id FROM mabna.product pr WHERE pr.source_key = l.product_source_key) \" +"));
+        Assert.Equal(2, CountOccurrences(Runner,
+            "\"WHERE l.product_id IS DISTINCT FROM (SELECT pr.product_id FROM mabna.product pr WHERE pr.source_key = l.product_source_key)\","));
+
+
+        // 0015 adds the sales_return_line.product_id FK without cascade, so the detach is required.
+        var migration = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "migrations", "0015_sales_returns_and_tax.sql"));
+        Assert.Contains("product_id bigint NULL REFERENCES mabna.product(product_id)", migration);
+    }
+
+    [Fact]
     public void ADetached_sales_line_counts_under_the_unknown_product_bucket_and_rule()
     {
         // A detached line (product_id NULL) is a data-quality row and the «نامشخص» bucket, never a

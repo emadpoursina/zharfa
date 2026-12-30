@@ -17,7 +17,7 @@ using Zharfa.Api.Mabna.Sync;
 public class SalesSyncPharmacyOptionalTests
 {
     private static readonly string[] SalesEntitiesWithoutPharmacy =
-        ["salesRepresentative", "salesInvoice", "salesReturn", "salesLine", "receivableDocument", "receivableCheque"];
+        ["salesRepresentative", "salesInvoice", "salesReturn", "salesLine", "salesReturnLine", "receivableDocument", "receivableCheque"];
 
     /// <summary>The merged example map (purchase + sales, Sim* names only), optionally without pharmacy.</summary>
     private static JsonObject MergedMap(bool withPharmacy)
@@ -39,6 +39,7 @@ public class SalesSyncPharmacyOptionalTests
 
         purchase["salesDiscountBasis"] = sales["salesDiscountBasis"]!.DeepClone();
         purchase["productMaster"] = sales["productMaster"]!.DeepClone();
+        purchase["customerTypes"] = sales["customerTypes"]!.DeepClone();
         return purchase;
     }
 
@@ -104,6 +105,7 @@ public class SalesSyncPharmacyOptionalTests
                     "salesInvoice" => nameof(SalesMapping.SalesInvoice),
                     "salesReturn" => nameof(SalesMapping.SalesReturn),
                     "salesLine" => nameof(SalesMapping.SalesLine),
+                    "salesReturnLine" => nameof(SalesMapping.SalesReturnLine),
                     "receivableDocument" => nameof(SalesMapping.ReceivableDocument),
                     _ => nameof(SalesMapping.ReceivableCheque),
                 })!.GetValue(mapping) is not null,
@@ -123,13 +125,14 @@ public class SalesSyncPharmacyOptionalTests
         var mapper = new SalesRowMapper(new SalesMapping(result.Map!, isProduction: false));
 
         var invoice = mapper.MapInvoice(SourceRow.Create(
-            ["SimDocId", "SimDocNo", "SimPharmacyId", "SimRepId", "SimDocDate", "SimDocDisc", "SimRowVer"],
-            [101, "۵۰۱", "7", "3", 14050715, 2500, 1]));
+            ["SimDocYear", "SimDocNo", "SimDocSerial", "SimPharmacyId", "SimRepId", "SimDocDate", "SimDocDisc", "SimTax", "SimRowVer"],
+            [(short)1405, 501, 1, "7", "3", 14050715, 2500, 90000, 1]));
         Assert.Null(invoice.RejectReason);
         Assert.NotNull(invoice.Record);
         Assert.Equal(SalesMapping.InvoiceDocType, invoice.Record!.DocType);
-        Assert.Equal("101", invoice.Record.SourceKey);
+        Assert.Equal("1405|501|1", invoice.Record.SourceKey);
         Assert.Equal(2500m, invoice.Record.DocDiscount);
+        Assert.Equal(90000m, invoice.Record.Tax);
         Assert.Equal(1405, invoice.Record.JalaliYear);
 
         var receivable = mapper.MapReceivableDocument(SourceRow.Create(
@@ -164,6 +167,31 @@ public class SalesSyncPharmacyOptionalTests
         Assert.NotNull(mapping.SalesLine);
         Assert.NotNull(mapping.ReceivableDocument);
         Assert.NotNull(mapping.ReceivableCheque);
+    }
+
+    [Fact]
+    public void A_mapper_without_pharmacy_maps_return_lines_and_returns_without_representative()
+    {
+        var result = SourceMap.Parse(MergedMap(withPharmacy: false).ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        var mapper = new SalesRowMapper(new SalesMapping(result.Map!, isProduction: false));
+
+        var header = mapper.MapReturn(SourceRow.Create(
+            ["SimDocYear", "SimDocNo", "SimDocSerial", "SimDocNumber", "SimPharmacyId", "SimRepId", "SimDocDate", "SimDocDisc", "SimTax"],
+            [(short)1404, 1002, 1, "R-1004", "7", "3", "1404/02/10", 200000, 36000]));
+        Assert.Null(header.RejectReason);
+        Assert.Equal("1404|1002|1", header.Record!.SourceKey);
+        Assert.Null(header.Record.RepresentativeSourceKey);
+        Assert.Equal(36000m, header.Record.Tax);
+
+        var line = mapper.MapReturnLine(SourceRow.Create(
+            ["SimLineId", "SimDocYear", "SimDocNo", "SimDocSerial", "SimProductId", "SimQuantity", "SimPrice", "SimPlaceholderPrice", "SimLineDiscount"],
+            [801, (short)1404, 1002, 1, 501, 3m, 1200000m, 999999m, 60000m]));
+        Assert.Null(line.RejectReason);
+        Assert.Equal("801", line.Record!.SourceKey);
+        Assert.Equal("1404|1002|1", line.Record.DocumentSourceKey);
+        Assert.Equal(3600000m, line.Record.GrossAmount);
+        Assert.Equal(60000m, line.Record.LineDiscount);
     }
 
     [Fact]
@@ -203,4 +231,112 @@ public class SalesSyncPharmacyOptionalTests
 
         return count;
     }
+    [Fact]
+    public void Header_tax_is_mapped_without_pharmacy_and_the_sync_stores_it_while_retiring_line_vat()
+    {
+        var result = SourceMap.Parse(MergedMap(withPharmacy: false).ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        var mapper = new SalesRowMapper(new SalesMapping(result.Map!, isProduction: false));
+
+        var taxed = mapper.MapInvoice(SourceRow.Create(
+            ["SimDocYear", "SimDocNo", "SimDocSerial", "SimPharmacyId", "SimRepId", "SimDocDate", "SimDocDisc", "SimTax"],
+            [(short)1405, 501, 1, "7", "3", 14050715, 2500, 45000]));
+        Assert.Null(taxed.RejectReason);
+        Assert.Equal(45000m, taxed.Record!.Tax);
+
+        var nullTax = mapper.MapInvoice(SourceRow.Create(
+            ["SimDocYear", "SimDocNo", "SimDocSerial", "SimPharmacyId", "SimRepId", "SimDocDate", "SimDocDisc", "SimTax"],
+            [(short)1405, 501, 1, "7", "3", 14050715, 2500, null]));
+        Assert.Equal(0m, nullTax.Record!.Tax);
+
+        var unusable = MergedMap(withPharmacy: false);
+        unusable["entities"]!["salesInvoice"]!["tax"]!["status"] = "unknown";
+        var unusableMapping = new SalesMapping(SourceMap.Parse(unusable.ToJsonString()).Map!, isProduction: false);
+        var mappedUnusable = new SalesRowMapper(unusableMapping).MapInvoice(SourceRow.Create(
+            ["SimDocYear", "SimDocNo", "SimDocSerial", "SimPharmacyId", "SimRepId", "SimDocDate", "SimDocDisc", "SimTax"],
+            [(short)1405, 501, 1, "7", "3", 14050715, 2500, 45000]));
+        Assert.Null(mappedUnusable.Record!.Tax);
+
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "SyncRunner.cs"));
+        Assert.Contains("doc_discount, tax_amount, synced_at", text, StringComparison.Ordinal);
+        Assert.Contains("tax_amount = EXCLUDED.tax_amount", text, StringComparison.Ordinal);
+        Assert.Contains("NULL::numeric", text, StringComparison.Ordinal);
+        Assert.Contains("vat_amount = NULL", text, StringComparison.Ordinal);
+    }
+
+
+    // ---- spec 011 US4 (T022): pharmacy type storage and single-key page-column fallback ----
+
+    private static string RunnerSource =>
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "SyncRunner.cs"));
+
+    private static string NormalizeSql(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
+
+    private static string SqlConstBody(string name)
+    {
+        var declaration = $"private const string {name} = \"\"\"";
+        var start = RunnerSource.IndexOf(declaration, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"{name} is not declared in SyncRunner.cs");
+        var bodyStart = start + declaration.Length;
+        var end = RunnerSource.IndexOf("\"\"\";", bodyStart, StringComparison.Ordinal);
+        Assert.True(end >= 0, $"{name} body is not closed");
+        return RunnerSource[bodyStart..end];
+    }
+
+    [Fact]
+    public void The_pharmacy_upsert_stores_type_value_and_treats_a_changed_type_as_an_update()
+    {
+        var upsert = NormalizeSql(SqlConstBody("UpsertPharmacySql"));
+
+        Assert.Contains("INSERT INTO mabna.pharmacy (source_key, name_fa, code, is_active_source, type_value, synced_at)", upsert);
+        Assert.Contains("SELECT k, n, NULLIF(c, ''), NULLIF(a, '')::boolean, NULLIF(t, ''), @synced_at", upsert);
+        Assert.Contains("@types::text[]", upsert);
+        Assert.Contains("AS x(k, n, c, a, t)", upsert);
+        Assert.Contains("type_value = EXCLUDED.type_value", upsert);
+        Assert.Contains("mabna.pharmacy.is_active_source,", upsert);
+        Assert.Contains("mabna.pharmacy.type_value)", upsert);
+        Assert.Contains("EXCLUDED.name_fa, EXCLUDED.code, EXCLUDED.is_active_source, EXCLUDED.type_value", upsert);
+
+        var methodStart = RunnerSource.IndexOf(
+            "private static async Task<(int Inserted, int Updated)> UpsertSalesMastersAsync(", StringComparison.Ordinal);
+        var methodEnd = RunnerSource.IndexOf("private static async Task<int> DeleteUnseenSalesMastersAsync(", methodStart, StringComparison.Ordinal);
+        var method = RunnerSource[methodStart..methodEnd];
+        Assert.Contains("cmd.Parameters.AddWithValue(\"types\", records.Select(r => r.Type).ToArray());", method);
+    }
+
+    [Fact]
+    public void Pharmacy_master_maps_the_raw_trimmed_type_with_blank_as_null_and_changed_type_stays_raw()
+    {
+        var result = SourceMap.Parse(MergedMap(withPharmacy: true).ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        var mapper = new SalesRowMapper(new SalesMapping(result.Map!, isProduction: false));
+
+        var pharmacy = mapper.MapPharmacy(SourceRow.Create(
+            ["SimPharmacyId", "SimPharmacyPage", "SimPharmacyName", "SimPharmacyCode", "SimPharmacyType"],
+            [1, 1001, "داروخانه نمونه", "P-1", "  SimKindPharmacy  "]));
+        Assert.Equal("SimKindPharmacy", pharmacy.Record!.Type);
+
+        var changed = mapper.MapPharmacy(SourceRow.Create(
+            ["SimPharmacyId", "SimPharmacyPage", "SimPharmacyName", "SimPharmacyCode", "SimPharmacyType"],
+            [1, 1001, "داروخانه نمونه", "P-1", "SimKindOther"]));
+        Assert.Equal("SimKindOther", changed.Record!.Type);
+
+        var blank = mapper.MapPharmacy(SourceRow.Create(
+            ["SimPharmacyId", "SimPharmacyPage", "SimPharmacyName", "SimPharmacyCode", "SimPharmacyType"],
+            [1, 1001, "داروخانه نمونه", "P-1", "   "]));
+        Assert.Null(blank.Record!.Type);
+
+        var absentType = MergedMap(withPharmacy: true);
+        absentType["entities"]!["pharmacy"]!.AsObject().Remove("type");
+        var absentMapper = new SalesRowMapper(new SalesMapping(SourceMap.Parse(absentType.ToJsonString()).Map!, isProduction: false));
+        var muted = absentMapper.MapPharmacy(SourceRow.Create(
+            ["SimPharmacyId", "SimPharmacyName", "SimPharmacyType"],
+            [1, "داروخانه نمونه", "SimKindPharmacy"]));
+        Assert.Null(muted.Record!.Type);
+        Assert.DoesNotContain("SimPharmacyType",
+            new SalesMapping(SourceMap.Parse(absentType.ToJsonString()).Map!, isProduction: false).Pharmacy!.Columns,
+            StringComparer.OrdinalIgnoreCase);
+    }
+
 }

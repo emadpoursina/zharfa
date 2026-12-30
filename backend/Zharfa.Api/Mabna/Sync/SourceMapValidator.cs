@@ -216,15 +216,17 @@ public static class SourceMapValidator
                 }
 
                 if (field is SourceMapAmountField { Multiply.Count: > 0 } &&
-                    !((entityName == "purchaseLine" || entityName == "salesLine") && fieldName == "grossAmount"))
+                    !((entityName == "purchaseLine" || entityName == "salesLine" || entityName == "salesReturnLine") &&
+                      fieldName == "grossAmount"))
                 {
                     problems.Add(new SourceMapProblem("multiply-not-allowed",
-                        $"multiply فقط برای purchaseLine.grossAmount و salesLine.grossAmount مجاز است ({entityName}.{fieldName}). " +
-                        "multiply is allowed on purchaseLine.grossAmount and salesLine.grossAmount only."));
+                        $"multiply فقط برای purchaseLine.grossAmount، salesLine.grossAmount و salesReturnLine.grossAmount مجاز است ({entityName}.{fieldName}). " +
+                        "multiply is allowed on purchaseLine.grossAmount, salesLine.grossAmount and salesReturnLine.grossAmount only."));
                 }
             }
 
-            if (entity.GrossAmount is { Multiply: { Count: > 0 } multiply } && multiply.Count < 2)
+            if (entityName != "salesReturnLine" &&
+                entity.GrossAmount is { Multiply: { Count: > 0 } multiply } && multiply.Count < 2)
             {
                 problems.Add(new SourceMapProblem("multiply-invalid",
                     $"multiply در {entityName}.grossAmount باید دست‌کم دو ستون داشته باشد. " +
@@ -285,8 +287,8 @@ public static class SourceMapValidator
             }
         }
 
-        // Phase 8 validation addition 4: sales line linkage. The document key must exist and match the
-        // arity of each mapped sales header, so a line can be told which header type it belongs to.
+        // Phase 8 validation addition 4 (011): sales line linkage. Invoice lines attach only to
+        // salesInvoice.key; return lines (their own entity) attach only to salesReturn.key.
         var salesLine = map.SalesLine;
         if (salesLine is not null && salesLine.DocumentKey?.HasColumns != true)
         {
@@ -294,16 +296,37 @@ public static class SourceMapValidator
                 "salesLine.documentKey الزامی است. salesLine.documentKey is required."));
         }
 
-        if (salesLine?.DocumentKey is { HasColumns: true } salesDocumentKey)
+        if (salesLine?.DocumentKey is { HasColumns: true } salesDocumentKey &&
+            map.SalesInvoice?.Key is { HasColumns: true } invoiceHeaderKey &&
+            invoiceHeaderKey.ColumnList.Count != salesDocumentKey.ColumnList.Count)
         {
-            foreach (var (headerName, header) in new[] { ("salesInvoice", map.SalesInvoice), ("salesReturn", map.SalesReturn) })
+            problems.Add(new SourceMapProblem("document-key-mismatch",
+                "تعداد ستون‌های salesLine.documentKey با کلید salesInvoice برابر نیست. " +
+                "salesLine.documentKey must have as many columns as salesInvoice.key."));
+        }
+
+        var salesReturnLine = map.SalesReturnLine;
+        if (salesReturnLine is not null)
+        {
+            if (salesReturnLine.DocumentKey?.HasColumns != true)
             {
-                if (header?.Key is { HasColumns: true } headerKey && headerKey.ColumnList.Count != salesDocumentKey.ColumnList.Count)
-                {
-                    problems.Add(new SourceMapProblem("document-key-mismatch",
-                        $"تعداد ستون‌های salesLine.documentKey با کلید {headerName} برابر نیست. " +
-                        $"salesLine.documentKey must have as many columns as {headerName}.key."));
-                }
+                problems.Add(new SourceMapProblem("document-key-missing",
+                    "salesReturnLine.documentKey الزامی است. salesReturnLine.documentKey is required."));
+            }
+            else if (map.SalesReturn?.Key is { HasColumns: true } returnHeaderKey &&
+                     returnHeaderKey.ColumnList.Count != salesReturnLine.DocumentKey.ColumnList.Count)
+            {
+                problems.Add(new SourceMapProblem("document-key-mismatch",
+                    "تعداد ستون‌های salesReturnLine.documentKey با کلید salesReturn برابر نیست. " +
+                    "salesReturnLine.documentKey must have as many columns as salesReturn.key."));
+            }
+
+            // Return line amount is quantity x verified price: multiply with exactly two identifiers.
+            if (salesReturnLine.GrossAmount is not { Multiply.Count: 2 })
+            {
+                problems.Add(new SourceMapProblem("multiply-invalid",
+                    "salesReturnLine.grossAmount.multiply باید دقیقاً دو ستون داشته باشد. " +
+                    "salesReturnLine.grossAmount.multiply requires exactly two columns."));
             }
         }
 
@@ -346,6 +369,24 @@ public static class SourceMapValidator
                     $"پایه تخفیف فروش '{salesBasis.Value ?? "(خالی)"}' (status '{salesBasis.Status ?? "(خالی)"}') نامعتبر است؛ " +
                     "فقط value=line|lineAndDocument و status در {confirmed, corrected, candidate, unknown} مجاز است. " +
                     "salesDiscountBasis must be line or lineAndDocument with a known status."));
+            }
+        }
+
+        // Phase 8 finish (011): customerTypes shape/status and pharmacy values.
+        if (map.CustomerTypes is { } customerTypes)
+        {
+            var status = customerTypes.Status?.Trim();
+            var statusKnown = !string.IsNullOrWhiteSpace(status) && KnownStatuses.Contains(status);
+            var verified = string.Equals(status, "confirmed", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(status, "corrected", StringComparison.OrdinalIgnoreCase);
+            if (customerTypes.ShapeInvalid || !statusKnown ||
+                (verified && customerTypes.PharmacyValues.Count == 0))
+            {
+                problems.Add(new SourceMapProblem("customer-types-invalid",
+                    "customerTypes باید pharmacyValues (فهرست رشته/عدد غیرخالی) و status معتبر داشته باشد؛ " +
+                    "وضعیت confirmed/corrected بدون مقدار داروخانه مجاز نیست. " +
+                    "customerTypes must have a known status and a pharmacyValues array of non-blank strings/numbers; " +
+                    "confirmed/corrected requires at least one pharmacy value."));
             }
         }
 
@@ -400,11 +441,24 @@ public static class SourceMapValidator
                 "|",
                 (f.Column ?? string.Empty).ToUpperInvariant(),
                 (f.Op ?? string.Empty).ToUpperInvariant(),
-                Convert.ToString(f.Value, CultureInfo.InvariantCulture) ?? string.Empty))
+                FilterValueKey(f.Value)))
             .ToList();
         keys.Sort(StringComparer.Ordinal);
         return keys;
     }
+
+    /// <summary>
+    /// Canonical text of a filter value for linkage comparison: whole numbers and decimals compare
+    /// by their numeric value (0, 0.0 and 0m are the same), strings as their text.
+    /// </summary>
+    private static string FilterValueKey(object? value) => value switch
+    {
+        null => string.Empty,
+        decimal d when d == decimal.Truncate(d) =>
+            decimal.Truncate(d).ToString("0", CultureInfo.InvariantCulture),
+        decimal d => d.ToString(CultureInfo.InvariantCulture).TrimEnd('0').TrimEnd('.'),
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
+    };
 
     private static IEnumerable<(string Name, SourceMapEntity? Entity)> Entities(SourceMap map)
     {
@@ -423,6 +477,7 @@ public static class SourceMapValidator
         yield return ("salesInvoice", map.SalesInvoice);
         yield return ("salesReturn", map.SalesReturn);
         yield return ("salesLine", map.SalesLine);
+        yield return ("salesReturnLine", map.SalesReturnLine);
         yield return ("receivableDocument", map.ReceivableDocument);
         yield return ("receivableCheque", map.ReceivableCheque);
     }
@@ -450,6 +505,8 @@ public static class SourceMapValidator
         yield return ("number", entity.Number);
         yield return ("vendorKey", entity.VendorKey);
         yield return ("docDiscount", entity.DocDiscount);
+        yield return ("tax", entity.Tax);
+        yield return ("type", entity.Type);
         yield return ("documentKey", entity.DocumentKey);
         yield return ("productKey", entity.ProductKey);
         yield return ("quantity", entity.Quantity);
@@ -588,6 +645,14 @@ public static class SourceMapProductionGate
                 "The sales discount basis (salesDiscountBasis) is not verified for production; the sales line-amount figures show \"data unavailable\".");
         }
 
+        if (map.CustomerTypes is { } customerTypes &&
+            !SourceMap.IsStatusUsable(customerTypes.Status, isProduction))
+        {
+            warnings.Add(
+                "نوع مشتری (customerTypes) در حالت production تأیید نشده است؛ داروخانه‌های فعال/برتر و سهم مشتریان غیرداروخانه «داده در دسترس نیست» را نشان می‌دهند. " +
+                "The customer-type mapping (customerTypes) is not verified for production; active/top pharmacies and the non-pharmacy line show \"data unavailable\".");
+        }
+
         return warnings;
     }
 
@@ -631,6 +696,7 @@ public static class SourceMapProductionGate
         yield return ("salesInvoice", map.SalesInvoice);
         yield return ("salesReturn", map.SalesReturn);
         yield return ("salesLine", map.SalesLine);
+        yield return ("salesReturnLine", map.SalesReturnLine);
         yield return ("receivableDocument", map.ReceivableDocument);
         yield return ("receivableCheque", map.ReceivableCheque);
     }
@@ -642,6 +708,7 @@ public static class SourceMapProductionGate
         yield return ("salesInvoice", map.SalesInvoice, SalesEntityRequirements.Document);
         yield return ("salesReturn", map.SalesReturn, SalesEntityRequirements.Document);
         yield return ("salesLine", map.SalesLine, SalesEntityRequirements.Line);
+        yield return ("salesReturnLine", map.SalesReturnLine, SalesEntityRequirements.ReturnLine);
         yield return ("receivableDocument", map.ReceivableDocument, SalesEntityRequirements.Document);
         yield return ("receivableCheque", map.ReceivableCheque, SalesEntityRequirements.Cheque);
     }

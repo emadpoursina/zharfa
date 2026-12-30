@@ -40,6 +40,10 @@ public static class SalesEntityRequirements
             Columns("documentKey", entity?.DocumentKey, isProduction),
             Columns("grossAmount", entity?.GrossAmount, isProduction)]);
 
+    /// <summary>Sales return line: key, page column, document link, gross amount.</summary>
+    public static IReadOnlyList<SalesBlockingItem> ReturnLine(SourceMapEntity? entity, bool isProduction) =>
+        Line(entity, isProduction);
+
     /// <summary>Receivable cheque: key, page column, filters (its dates are optional).</summary>
     public static IReadOnlyList<SalesBlockingItem> Cheque(SourceMapEntity? entity, bool isProduction) =>
         Master(entity, isProduction);

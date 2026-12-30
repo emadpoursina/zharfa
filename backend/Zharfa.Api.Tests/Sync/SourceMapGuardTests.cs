@@ -146,6 +146,7 @@ public class SourceMapGuardTests
 
         purchase["salesDiscountBasis"] = sales["salesDiscountBasis"]!.DeepClone();
         purchase["productMaster"] = sales["productMaster"]!.DeepClone();
+        purchase["customerTypes"] = sales["customerTypes"]!.DeepClone();
         return purchase;
     }
 
@@ -260,7 +261,7 @@ public class SourceMapGuardTests
             ConfirmEveryStatus(entity);
         }
 
-        foreach (var name in new[] { "pharmacy", "salesRepresentative", "salesInvoice", "salesReturn", "salesLine", "receivableDocument", "receivableCheque" })
+        foreach (var name in new[] { "pharmacy", "salesRepresentative", "salesInvoice", "salesReturn", "salesLine", "salesReturnLine", "receivableDocument", "receivableCheque" })
         {
             Entity(json, name)["object"] = "dbo.Real" + name; // statuses stay candidate
         }
@@ -289,6 +290,67 @@ public class SourceMapGuardTests
         Assert.NotEmpty(check.Warnings);
         Assert.Contains(check.Warnings, w => w.Contains("salesInvoice", StringComparison.Ordinal));
         Assert.Contains(check.Warnings, w => w.Contains("salesDiscountBasis", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Sales_return_line_sharing_the_release_1_inventory_line_object_is_authorized_in_demo()
+    {
+        var json = SalesJson();
+        json["entities"]!.AsObject()["salesReturnLine"] = new JsonObject
+        {
+            ["object"] = "dbo.SimInvDocItem",
+            ["kind"] = "table",
+            ["hostFiltered"] = false,
+            ["status"] = "candidate",
+            ["key"] = new JsonObject { ["column"] = "SimLineId", ["status"] = "candidate" },
+            ["documentKey"] = new JsonObject { ["columns"] = new JsonArray("SimDocYear", "SimDocNo", "SimDocSerial"), ["status"] = "candidate" },
+            ["productKey"] = new JsonObject { ["column"] = "SimProductId", ["status"] = "candidate" },
+            ["quantity"] = new JsonObject { ["column"] = "SimQuantity", ["status"] = "candidate" },
+            ["grossAmount"] = new JsonObject
+            {
+                ["multiply"] = new JsonArray("SimQuantity", "SimPrice"),
+                ["amountSign"] = "abs",
+                ["status"] = "candidate",
+            },
+            ["lineDiscount"] = new JsonObject { ["column"] = "SimLineDiscount", ["status"] = "candidate" },
+            ["change"] = new JsonObject { ["strategy"] = "full" },
+        };
+
+        using var map = new TempMap(json);
+        var factory = new CountingConnectionFactory();
+        var (coordinator, store, worker) = Build(map.FilePath, factory, salesAllowlist: true);
+
+        var outcome = await coordinator.RequestRunAsync(SyncTrigger.Manual, "admin", CancellationToken.None);
+        await coordinator.WaitForActiveRunAsync();
+
+        Assert.IsType<SyncStarted>(outcome);
+        Assert.Single(worker.Requests);
+        var mapping = new SalesMapping(worker.Requests[0].Map, isProduction: false);
+        Assert.Equal(worker.Requests[0].Map.PurchaseLine!.Object, mapping.SalesReturnLine!.Object, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Missing_sales_return_line_object_from_the_allowlist_is_refused_before_any_read()
+    {
+        var json = SalesJson();
+        json["entities"]!.AsObject()["salesReturnLine"] = new JsonObject
+        {
+            ["object"] = "dbo.SimNotOnTheInventoryLineList",
+            ["kind"] = "table",
+            ["hostFiltered"] = false,
+            ["status"] = "candidate",
+            ["key"] = new JsonObject { ["column"] = "SimLineId", ["status"] = "candidate" },
+            ["documentKey"] = new JsonObject { ["columns"] = new JsonArray("SimDocYear", "SimDocNo", "SimDocSerial"), ["status"] = "candidate" },
+            ["grossAmount"] = new JsonObject
+            {
+                ["multiply"] = new JsonArray("SimQuantity", "SimPrice"),
+                ["amountSign"] = "abs",
+                ["status"] = "candidate",
+            },
+            ["change"] = new JsonObject { ["strategy"] = "full" },
+        };
+
+        await AssertRefusedBeforeAnyReadWithSalesAllowlist(json);
     }
 
     /// <summary>Sets every <c>candidate</c> status under the node to <c>confirmed</c> (test helper).</summary>
@@ -347,7 +409,7 @@ public class SourceMapGuardTests
     private static string[] RealObjectsAllowlist() =>
         ["dbo.Realvendor", "dbo.Realproduct", "dbo.RealpurchaseInvoice", "dbo.RealpurchaseReturn", "dbo.RealpurchaseLine",
          "dbo.Realpharmacy", "dbo.RealsalesRepresentative", "dbo.RealsalesInvoice", "dbo.RealsalesReturn",
-         "dbo.RealsalesLine", "dbo.RealreceivableDocument", "dbo.RealreceivableCheque"];
+         "dbo.RealsalesLine", "dbo.RealsalesReturnLine", "dbo.RealreceivableDocument", "dbo.RealreceivableCheque"];
 
     private async Task AssertRefusedBeforeAnyReadWithSalesAllowlist(JsonObject json)
     {

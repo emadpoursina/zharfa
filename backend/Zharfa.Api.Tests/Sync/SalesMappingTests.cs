@@ -323,9 +323,10 @@ public class SalesMappingTests
     // ---- lines ----
 
     [Fact]
-    public void Lines_map_composite_keys_document_link_discounts_vat_and_quantity()
+    public void Lines_map_composite_keys_document_link_discounts_and_retired_line_vat_is_not_read()
     {
-        var mapper = new SalesRowMapper(Mapping());
+        var mapping = Mapping();
+        var mapper = new SalesRowMapper(mapping);
 
         var mapped = mapper.MapLine(Row(
             ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250), ("SimItemId", 301), ("SimPrd", 501), ("SimRowGuid", Guid.NewGuid()),
@@ -338,7 +339,9 @@ public class SalesMappingTests
         Assert.Equal(10m, mapped.Record.Quantity);
         Assert.Equal(12000000m, mapped.Record.GrossAmount);
         Assert.Equal(500000m, mapped.Record.LineDiscount);
-        Assert.Equal(90000m, mapped.Record.VatAmount);
+        Assert.Null(mapped.Record.VatAmount); // salesLine.vat is retired: parsed but never read/stored
+        Assert.Null(mapping.SalesLine!.Vat);
+        Assert.DoesNotContain("SimVat", mapping.SalesLine.Columns, StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -438,6 +441,413 @@ public class SalesMappingTests
         Assert.Equal(3000m, mapped.Record!.GrossAmount);
     }
 
+    // ---- spec 011 US5 (T026): NULL-price sales-invoice lines are imported at zero and flagged ----
+
+    [Fact]
+    public void A_null_price_sales_line_imports_with_its_quantity_a_zero_amount_and_the_flag()
+    {
+        var mapper = new SalesRowMapper(Mapping());
+
+        var mapped = mapper.MapLine(Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250),
+            ("SimItemId", 312), ("SimPrd", 501), ("SimRowGuid", Guid.NewGuid()),
+            ("SimQty", 4m), ("SimLineAmount", null), ("SimDisc", 0m)));
+
+        Assert.Null(mapped.RejectReason);
+        Assert.Equal(4m, mapped.Record!.Quantity);
+        Assert.Equal(0m, mapped.Record.GrossAmount);
+        Assert.Equal(0m, mapped.Record.LineDiscount);
+        Assert.True(mapped.Record.PriceWasNull);
+        Assert.Null(mapped.Warning);
+    }
+
+    [Fact]
+    public void A_null_multiply_price_factor_also_imports_at_zero_with_the_quantity()
+    {
+        var mapper = new SalesRowMapper(Mapping(root =>
+        {
+            var gross = root["entities"]!["salesLine"]!["grossAmount"]!.AsObject();
+            gross.Remove("column");
+            gross["multiply"] = new JsonArray("SimQty", "SimPrice");
+        }));
+
+        var mapped = mapper.MapLine(Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250),
+            ("SimItemId", 318), ("SimPrd", 501), ("SimRowGuid", Guid.NewGuid()),
+            ("SimQty", 2.5m), ("SimPrice", null), ("SimLineAmount", 999m)));
+
+        Assert.Null(mapped.RejectReason);
+        Assert.Equal(2.5m, mapped.Record!.Quantity);
+        Assert.Equal(0m, mapped.Record.GrossAmount);
+        Assert.True(mapped.Record.PriceWasNull);
+    }
+
+    [Fact]
+    public void Null_price_leniency_does_not_change_non_numeric_null_quantity_null_product_or_negative_rules()
+    {
+        var single = new SalesRowMapper(Mapping());
+        SourceRow SingleRow(object? quantity, object? amount, object? product = null) => Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250),
+            ("SimItemId", 312), ("SimPrd", product), ("SimRowGuid", Guid.NewGuid()),
+            ("SimQty", quantity), ("SimLineAmount", amount));
+
+        // Non-numeric amount / quantity still reject.
+        Assert.Equal(SalesRowMapper.AmountInvalid, single.MapLine(SingleRow(4m, "bad")).RejectReason);
+        Assert.Equal(SalesRowMapper.QuantityInvalid, single.MapLine(SingleRow("bad", 500m)).RejectReason);
+
+        // NULL quantity with a valid amount keeps today's behavior; NULL quantity with NULL price rejects.
+        var nullQuantity = single.MapLine(SingleRow(null, 750000m));
+        Assert.Null(nullQuantity.RejectReason);
+        Assert.Null(nullQuantity.Record!.Quantity);
+        Assert.Equal(750000m, nullQuantity.Record.GrossAmount);
+        Assert.False(nullQuantity.Record.PriceWasNull);
+        Assert.Equal(SalesRowMapper.AmountInvalid, single.MapLine(SingleRow(null, null)).RejectReason);
+
+        // NULL product keeps the unknown-product path, even on a NULL-price line.
+        var nullProduct = single.MapLine(SingleRow(4m, null, product: null));
+        Assert.Null(nullProduct.RejectReason);
+        Assert.Null(nullProduct.Record!.ProductSourceKey);
+        Assert.Equal(0m, nullProduct.Record.GrossAmount);
+        Assert.True(nullProduct.Record.PriceWasNull);
+
+        // Negatives still reject (leniency is only for a NULL price/amount).
+        var asIs = new SalesRowMapper(Mapping(root =>
+            root["entities"]!["salesLine"]!["grossAmount"]!["amountSign"] = "asIs"));
+        Assert.Equal(SalesRowMapper.AmountNegative, asIs.MapLine(SingleRow(4m, -1m)).RejectReason);
+
+        var multiply = new SalesRowMapper(Mapping(root =>
+        {
+            var gross = root["entities"]!["salesLine"]!["grossAmount"]!.AsObject();
+            gross.Remove("column");
+            gross["multiply"] = new JsonArray("SimQty", "SimPrice");
+            gross["amountSign"] = "asIs";
+        }));
+        var badMultiplyPrice = multiply.MapLine(Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250),
+            ("SimItemId", 319), ("SimPrd", 501), ("SimRowGuid", Guid.NewGuid()),
+            ("SimQty", 2m), ("SimPrice", "bad")));
+        Assert.Equal(SalesRowMapper.AmountInvalid, badMultiplyPrice.RejectReason);
+        var negativeMultiplyPrice = multiply.MapLine(Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250),
+            ("SimItemId", 320), ("SimPrd", 501), ("SimRowGuid", Guid.NewGuid()),
+            ("SimQty", 2m), ("SimPrice", -10m)));
+        Assert.Equal(SalesRowMapper.AmountNegative, negativeMultiplyPrice.RejectReason);
+    }
+
+    /// <summary>Builds a sales map with the 011 additions (return line, header tax, type, customer types).</summary>
+    private static SalesMapping NewMapping(Action<JsonObject>? edit = null)
+    {
+        return Mapping(root =>
+        {
+            var entities = root["entities"]!.AsObject();
+            entities["pharmacy"]!["type"] = new JsonObject { ["column"] = "SimPharmacyType", ["status"] = "candidate" };
+            entities["salesInvoice"]!["tax"] = new JsonObject { ["column"] = "SimTax", ["status"] = "candidate" };
+            entities["salesReturn"]!["tax"] = new JsonObject { ["column"] = "SimTax", ["status"] = "candidate" };
+            entities["salesReturnLine"] = new JsonObject
+            {
+                ["object"] = "dbo.SimInvDocItem", ["kind"] = "table", ["hostFiltered"] = false, ["status"] = "candidate",
+                ["key"] = new JsonObject { ["column"] = "SimLineId", ["status"] = "candidate" },
+                ["documentKey"] = new JsonObject { ["columns"] = new JsonArray("SimYear", "SimCntr", "SimSerial"), ["status"] = "candidate" },
+                ["productKey"] = new JsonObject { ["column"] = "SimProductId", ["status"] = "candidate" },
+                ["quantity"] = new JsonObject { ["column"] = "SimQuantity", ["status"] = "candidate" },
+                ["grossAmount"] = new JsonObject
+                {
+                    ["multiply"] = new JsonArray("SimQuantity", "SimPrice"),
+                    ["amountSign"] = "abs",
+                    ["status"] = "candidate",
+                },
+                ["lineDiscount"] = new JsonObject { ["column"] = "SimLineDiscount", ["status"] = "candidate" },
+                ["change"] = new JsonObject { ["strategy"] = "full" },
+            };
+            root["customerTypes"] = new JsonObject
+            {
+                ["pharmacyValues"] = new JsonArray("SimKindPharmacy"),
+                ["status"] = "candidate",
+            };
+            edit?.Invoke(root);
+        });
+    }
+
+    [Fact]
+    public void Return_line_maps_document_key_multiply_amount_discount_and_uses_verified_price_only()
+    {
+        var mapping = NewMapping();
+        var mapper = new SalesRowMapper(mapping);
+
+        var mapped = mapper.MapReturnLine(Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250),
+            ("SimLineId", 801), ("SimProductId", 501), ("SimQuantity", 3m),
+            ("SimPrice", 1200000m), ("SimPlaceholderPrice", 999999m), ("SimLineDiscount", 60000m)));
+
+        Assert.Null(mapped.RejectReason);
+        Assert.Equal("801", mapped.Record!.SourceKey);
+        Assert.Equal("1404|31|1250", mapped.Record.DocumentSourceKey);
+        Assert.Equal("501", mapped.Record.ProductSourceKey);
+        Assert.Equal(3m, mapped.Record.Quantity);
+        Assert.Equal(3600000m, mapped.Record.GrossAmount); // quantity x verified price, not placeholder
+        Assert.Equal(60000m, mapped.Record.LineDiscount);
+        Assert.Equal(["SimQuantity", "SimPrice"], mapping.SalesReturnLine!.Gross);
+        Assert.DoesNotContain("SimPlaceholderPrice", mapping.SalesReturnLine.Columns, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Return_line_sign_negative_discount_and_strict_null_factor_rules()
+    {
+        var asIs = new SalesRowMapper(NewMapping(root =>
+            root["entities"]!["salesReturnLine"]!["grossAmount"]!["amountSign"] = "asIs"));
+        var negated = new SalesRowMapper(NewMapping(root =>
+            root["entities"]!["salesReturnLine"]!["grossAmount"]!["amountSign"] = "negate"));
+
+        SourceRow RowWith(object? qty, object? price, object? discount = null) => Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250),
+            ("SimLineId", 801), ("SimProductId", 501), ("SimQuantity", qty), ("SimPrice", price),
+            ("SimLineDiscount", discount));
+
+        Assert.Equal(SalesRowMapper.AmountNegative, asIs.MapReturnLine(RowWith(3m, -1000m)).RejectReason);
+        Assert.Equal(3000m, negated.MapReturnLine(RowWith(3m, -1000m)).Record!.GrossAmount);
+        Assert.Equal(SalesRowMapper.AmountInvalid, asIs.MapReturnLine(RowWith(3m, null)).RejectReason);
+        Assert.Equal(SalesRowMapper.AmountInvalid, asIs.MapReturnLine(RowWith(null, 1000m)).RejectReason);
+        Assert.Equal(SalesRowMapper.DiscountNegative, asIs.MapReturnLine(RowWith(3m, 1000m, -1m)).RejectReason);
+        var warning = asIs.MapReturnLine(RowWith(1m, 100m, 200m));
+        Assert.Equal(SalesRowMapper.DiscountExceedsGross, warning.Warning);
+    }
+
+    [Fact]
+    public void Header_tax_maps_value_null_as_zero_rejects_invalid_and_negative_and_unusable_is_null()
+    {
+        var mapper = new SalesRowMapper(NewMapping());
+        SourceRow Header(object? tax) => Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250), ("SimRowGuid", Guid.NewGuid()),
+            ("SimDocNo", 1001), ("SimPharmacyId", 9), ("SimDocDate", "14040101"), ("SimTax", tax));
+
+        Assert.Equal(90000m, mapper.MapInvoice(Header(90000m)).Record!.Tax);
+        Assert.Equal(0m, mapper.MapInvoice(Header(null)).Record!.Tax);
+        Assert.Equal(SalesRowMapper.AmountInvalid, mapper.MapInvoice(Header("abc")).RejectReason);
+        Assert.Equal(SalesRowMapper.AmountNegative, mapper.MapInvoice(Header(-5m)).RejectReason);
+
+        var unmapped = new SalesRowMapper(NewMapping(root =>
+            root["entities"]!["salesInvoice"]!["tax"]!["status"] = "unknown"));
+        Assert.Null(unmapped.MapInvoice(Header(90000m)).Record!.Tax);
+    }
+
+    [Fact]
+    public void Return_representative_is_ignored_stored_null_and_not_read()
+    {
+        var mapping = NewMapping(root =>
+            root["entities"]!["salesReturn"]!["representativeKey"] = new JsonObject { ["column"] = "SimRepId", ["status"] = "candidate" });
+        var mapper = new SalesRowMapper(mapping);
+
+        Assert.Null(mapping.SalesReturn!.RepresentativeKey);
+        Assert.DoesNotContain("SimRepId", mapping.SalesReturn.Columns, StringComparer.OrdinalIgnoreCase);
+
+        var mapped = mapper.MapReturn(Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250), ("SimRowGuid", Guid.NewGuid()),
+            ("SimDocNo", 1001), ("SimPharmacyId", 9), ("SimRepId", 7), ("SimDocDate", "14040101")));
+        Assert.Null(mapped.Record!.RepresentativeSourceKey);
+    }
+
+    [Fact]
+    public void Pharmacy_type_is_raw_trimmed_and_blank_is_null()
+    {
+        var mapper = new SalesRowMapper(NewMapping());
+        var typed = mapper.MapPharmacy(Row(
+            ("SimCntr", (short)31), ("SimPharmacyId", 77), ("SimPharmacyName", "داروخانه نمونه"),
+            ("SimPharmacyType", " SimKindPharmacy ")));
+        Assert.Equal("SimKindPharmacy", typed.Record!.Type);
+
+        var blank = mapper.MapPharmacy(Row(
+            ("SimCntr", (short)31), ("SimPharmacyId", 77), ("SimPharmacyName", "داروخانه نمونه"),
+            ("SimPharmacyType", "   ")));
+        Assert.Null(blank.Record!.Type);
+
+        var unusable = new SalesRowMapper(NewMapping(root =>
+            root["entities"]!["pharmacy"]!["type"]!["status"] = "unknown"));
+        var ignored = unusable.MapPharmacy(Row(
+            ("SimCntr", (short)31), ("SimPharmacyId", 77), ("SimPharmacyName", "داروخانه نمونه"),
+            ("SimPharmacyType", "SimKindPharmacy")));
+        Assert.Null(ignored.Record!.Type);
+    }
+
+    [Theory]
+    [InlineData("candidate", false, true)]
+    [InlineData("confirmed", true, true)]
+    public void Type_tax_and_customer_types_usability_depends_on_the_data_mode(string status, bool productionUsable, bool demoUsable)
+    {
+        var map = SourceMap.Parse(NewMapRoot(status, pharmacySingleKey: true, salesInvoicePageLeaf: false).ToJsonString()).Map!;
+
+        var demo = new SalesMapping(map, isProduction: false);
+        Assert.Equal(demoUsable, demo.IsPharmacyTypeUsable);
+        Assert.Equal(demoUsable, demo.IsInvoiceTaxUsable);
+        Assert.Equal(demoUsable, demo.IsReturnTaxUsable);
+        Assert.Equal(demoUsable, demo.IsCustomerTypesUsable);
+        Assert.Equal(["SimKindPharmacy"], demo.CustomerTypesValues);
+
+        var production = new SalesMapping(map, isProduction: true);
+        Assert.Equal(productionUsable, production.IsPharmacyTypeUsable);
+        Assert.Equal(productionUsable, production.IsInvoiceTaxUsable);
+        Assert.Equal(productionUsable, production.IsReturnTaxUsable);
+        Assert.Equal(productionUsable, production.IsCustomerTypesUsable);
+    }
+
+    [Fact]
+    public void Customer_types_without_values_are_unusable_and_old_map_vat_is_parsed_but_ignored()
+    {
+        var root = NewMapRoot("candidate", pharmacySingleKey: true, salesInvoicePageLeaf: false);
+        root["customerTypes"]!["pharmacyValues"] = new JsonArray();
+        var map = SourceMap.Parse(root.ToJsonString()).Map!;
+        Assert.False(new SalesMapping(map, isProduction: false).IsCustomerTypesUsable);
+
+        // Old 010-style map: salesLine.vat is parsed for compatibility, never read/mapped.
+        var oldMap = Mapping();
+        Assert.Null(oldMap.SalesLine!.Vat);
+        var rawOld = SourceMap.Parse(SerializeOldMapWithVat()).Map!;
+        Assert.NotNull(rawOld.SalesLine!.Vat);
+        var mappedOld = new SalesMapping(rawOld, isProduction: false);
+        Assert.Null(mappedOld.SalesLine!.Vat);
+        Assert.DoesNotContain("SimVat", mappedOld.SalesLine.Columns, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Single_column_key_pages_by_the_key_when_page_column_is_unusable()
+    {
+        // Demo: candidate key usable; the pageColumn is unknown, so paging falls back to the key itself.
+        var root = NewMapRoot("candidate", pharmacySingleKey: true, salesInvoicePageLeaf: false);
+        root["entities"]!["pharmacy"]!["pageColumn"] = new JsonObject { ["column"] = "SimPharmacyPage", ["status"] = "unknown" };
+        var map = SourceMap.Parse(root.ToJsonString()).Map!;
+        var demo = new SalesMapping(map, isProduction: false);
+        Assert.Equal("SimPharmacyId", demo.Pharmacy!.Key);
+        Assert.Equal(["SimPharmacyId"], demo.Pharmacy.KeyColumns);
+
+        // Composite key with an unusable pageColumn in the current mode is skipped.
+        var composite = NewMapRoot("candidate", pharmacySingleKey: false, salesInvoicePageLeaf: false);
+        composite["entities"]!["salesInvoice"]!["key"] = new JsonObject
+        {
+            ["columns"] = new JsonArray("SimDocYear", "SimDocId"),
+            ["status"] = "candidate",
+        };
+        composite["entities"]!["salesInvoice"]!["pageColumn"] = new JsonObject { ["column"] = "SimRowGuid", ["status"] = "unknown" };
+        var compositeMap = SourceMap.Parse(composite.ToJsonString()).Map!;
+        Assert.Null(new SalesMapping(compositeMap, isProduction: false).SalesInvoice);
+    }
+
+    private static JsonObject NewMapRoot(string status, bool pharmacySingleKey, bool salesInvoicePageLeaf)
+    {
+        var pharmacy = new JsonObject
+        {
+            ["object"] = "dbo.SimPharmacy", ["kind"] = "table", ["hostFiltered"] = false, ["status"] = status,
+            ["name"] = new JsonObject { ["column"] = "SimPharmacyName", ["status"] = status },
+            ["type"] = new JsonObject { ["column"] = "SimPharmacyType", ["status"] = status },
+            ["change"] = new JsonObject { ["strategy"] = "full" },
+        };
+        if (pharmacySingleKey)
+        {
+            pharmacy["key"] = new JsonObject { ["column"] = "SimPharmacyId", ["status"] = status };
+        }
+        else
+        {
+            pharmacy["key"] = new JsonObject { ["columns"] = new JsonArray("SimCntr", "SimPharmacyId"), ["status"] = status };
+            pharmacy["pageColumn"] = new JsonObject { ["column"] = "SimRowGuid", ["status"] = status };
+        }
+
+        return new JsonObject
+        {
+            ["version"] = 1,
+            ["salesDiscountBasis"] = new JsonObject { ["value"] = "lineAndDocument", ["status"] = status },
+            ["productMaster"] = new JsonObject { ["shared"] = true, ["status"] = status },
+            ["customerTypes"] = new JsonObject
+            {
+                ["pharmacyValues"] = new JsonArray("SimKindPharmacy"),
+                ["status"] = status,
+            },
+            ["entities"] = new JsonObject
+            {
+                ["purchaseInvoice"] = new JsonObject
+                {
+                    ["object"] = "dbo.SimInvDoc", ["kind"] = "table", ["hostFiltered"] = false, ["status"] = status,
+                    ["key"] = new JsonObject { ["column"] = "DocID", ["status"] = status },
+                    ["date"] = new JsonObject { ["column"] = "SimDocDate", ["format"] = "jalaliText", ["status"] = status },
+                    ["cancelled"] = new JsonObject { ["rule"] = "none", ["status"] = status },
+                    ["change"] = new JsonObject { ["strategy"] = "full" },
+                },
+                ["purchaseLine"] = new JsonObject
+                {
+                    ["object"] = "dbo.SimInvDocItem", ["kind"] = "table", ["hostFiltered"] = false, ["status"] = status,
+                    ["key"] = new JsonObject { ["column"] = "ItemID", ["status"] = status },
+                    ["documentKey"] = new JsonObject { ["column"] = "DocID", ["status"] = status },
+                    ["grossAmount"] = new JsonObject { ["column"] = "SimLineAmount", ["amountSign"] = "abs", ["status"] = status },
+                    ["change"] = new JsonObject { ["strategy"] = "full" },
+                },
+                ["pharmacy"] = pharmacy,
+                ["salesInvoice"] = new JsonObject
+                {
+                    ["object"] = "dbo.SimSalesDoc", ["kind"] = "table", ["hostFiltered"] = false, ["status"] = status,
+                    ["key"] = new JsonObject { ["column"] = "SimDocId", ["status"] = status },
+                    ["pageColumn"] = new JsonObject { ["column"] = "SimRowGuid", ["status"] = salesInvoicePageLeaf ? "candidate" : "unknown" },
+                    ["date"] = new JsonObject { ["column"] = "SimDocDate", ["format"] = "jalaliInt", ["status"] = status },
+                    ["docDiscount"] = new JsonObject { ["column"] = "SimDocDisc", ["status"] = status },
+                    ["tax"] = new JsonObject { ["column"] = "SimTax", ["status"] = status },
+                    ["cancelled"] = new JsonObject { ["rule"] = "none", ["status"] = status },
+                    ["change"] = new JsonObject { ["strategy"] = "full" },
+                },
+                ["salesReturn"] = new JsonObject
+                {
+                    ["object"] = "dbo.SimInvDoc", ["kind"] = "table", ["hostFiltered"] = false, ["status"] = status,
+                    ["key"] = new JsonObject { ["column"] = "DocID", ["status"] = status },
+                    ["date"] = new JsonObject { ["column"] = "SimDocDate", ["format"] = "jalaliText", ["status"] = status },
+                    ["docDiscount"] = new JsonObject { ["column"] = "SimDocDisc", ["status"] = status },
+                    ["tax"] = new JsonObject { ["column"] = "SimTax", ["status"] = status },
+                    ["cancelled"] = new JsonObject { ["rule"] = "none", ["status"] = status },
+                    ["change"] = new JsonObject { ["strategy"] = "full" },
+                },
+                ["salesLine"] = new JsonObject
+                {
+                    ["object"] = "dbo.SimSalesItem", ["kind"] = "table", ["hostFiltered"] = false, ["status"] = status,
+                    ["key"] = new JsonObject { ["column"] = "SimItemId", ["status"] = status },
+                    ["documentKey"] = new JsonObject { ["column"] = "SimDocId", ["status"] = status },
+                    ["grossAmount"] = new JsonObject { ["column"] = "SimLineAmount", ["amountSign"] = "abs", ["status"] = status },
+                    ["change"] = new JsonObject { ["strategy"] = "full" },
+                },
+                ["salesReturnLine"] = new JsonObject
+                {
+                    ["object"] = "dbo.SimInvDocItem", ["kind"] = "table", ["hostFiltered"] = false, ["status"] = status,
+                    ["key"] = new JsonObject { ["column"] = "SimLineId", ["status"] = status },
+                    ["documentKey"] = new JsonObject { ["column"] = "DocID", ["status"] = status },
+                    ["grossAmount"] = new JsonObject
+                    {
+                        ["multiply"] = new JsonArray("SimQuantity", "SimPrice"),
+                        ["amountSign"] = "abs",
+                        ["status"] = status,
+                    },
+                    ["change"] = new JsonObject { ["strategy"] = "full" },
+                },
+            },
+        };
+    }
+
+    private static string SerializeOldMapWithVat()
+    {
+        var root = JsonNode.Parse("""
+            {"version":1,"entities":{
+              "purchaseInvoice":{"object":"dbo.SimInvDoc","kind":"table","hostFiltered":false,"status":"candidate",
+                "key":{"column":"DocID","status":"candidate"},
+                "date":{"column":"SimDocDate","format":"jalaliText","status":"candidate"},
+                "cancelled":{"rule":"none","status":"candidate"},
+                "change":{"strategy":"full"}},
+              "purchaseLine":{"object":"dbo.SimInvDocItem","kind":"table","hostFiltered":false,"status":"candidate",
+                "key":{"column":"ItemID","status":"candidate"},
+                "documentKey":{"column":"DocID","status":"candidate"},
+                "grossAmount":{"column":"SimLineAmount","amountSign":"abs","status":"candidate"},
+                "change":{"strategy":"full"}},
+              "salesLine":{"object":"dbo.SimSalesItem","kind":"table","hostFiltered":false,"status":"candidate",
+                "key":{"column":"SimItemId","status":"candidate"},
+                "documentKey":{"column":"SimDocId","status":"candidate"},
+                "grossAmount":{"column":"SimLineAmount","amountSign":"abs","status":"candidate"},
+                "vat":{"column":"SimVat","status":"candidate"},
+                "change":{"strategy":"full"}}}}
+            """)!.AsObject();
+        return root.ToJsonString();
+    }
+
     // ---- receivables ----
 
     [Fact]
@@ -520,5 +930,81 @@ public class SalesMappingTests
             ("SimRecDocId", 401), ("SimRecDate", "1404/01/05"), ("SimRecAmount", "abc")));
 
         Assert.Equal(SalesRowMapper.AmountInvalid, mapped.RejectReason);
+    }
+
+    // ---- spec 011 US4 (T022): page-column selection and type change on the master ----
+
+    [Fact]
+    public void Master_page_column_is_used_when_usable_and_falls_back_to_the_single_key_otherwise()
+    {
+        var root = NewMapRoot("confirmed", pharmacySingleKey: true, salesInvoicePageLeaf: false);
+        root["entities"]!["pharmacy"]!["pageColumn"] = new JsonObject { ["column"] = "SimPharmacyPage", ["status"] = "confirmed" };
+        root["entities"]!["salesRepresentative"] = new JsonObject
+        {
+            ["object"] = "dbo.SimRepresentative", ["kind"] = "table", ["hostFiltered"] = false, ["status"] = "confirmed",
+            ["key"] = new JsonObject { ["column"] = "SimRepId", ["status"] = "confirmed" },
+            ["pageColumn"] = new JsonObject { ["column"] = "SimRepPage", ["status"] = "confirmed" },
+            ["name"] = new JsonObject { ["column"] = "SimRepName", ["status"] = "confirmed" },
+            ["change"] = new JsonObject { ["strategy"] = "full" },
+        };
+        var usable = new SalesMapping(SourceMap.Parse(root.ToJsonString()).Map!, isProduction: true);
+        Assert.Equal("SimPharmacyPage", usable.Pharmacy!.Key);
+        Assert.Equal("SimRepPage", usable.SalesRepresentative!.Key);
+
+        root["entities"]!["pharmacy"]!["pageColumn"]!["status"] = "unknown";
+        root["entities"]!["salesRepresentative"]!["pageColumn"]!["status"] = "unknown";
+        var fallback = new SalesMapping(SourceMap.Parse(root.ToJsonString()).Map!, isProduction: true);
+        Assert.Equal("SimPharmacyId", fallback.Pharmacy!.Key);
+        Assert.Equal("SimRepId", fallback.SalesRepresentative!.Key);
+    }
+
+    [Fact]
+    public void A_changed_customer_type_maps_the_new_raw_value()
+    {
+        var mapper = new SalesRowMapper(NewMapping());
+
+        var first = mapper.MapPharmacy(Row(
+            ("SimCntr", (short)31), ("SimPharmacyId", 77), ("SimPharmacyName", "داروخانه نمونه"),
+            ("SimPharmacyType", "SimKindPharmacy")));
+        var afterChange = mapper.MapPharmacy(Row(
+            ("SimCntr", (short)31), ("SimPharmacyId", 77), ("SimPharmacyName", "داروخانه نمونه"),
+            ("SimPharmacyType", "SimKindStaff")));
+
+        Assert.Equal("SimKindPharmacy", first.Record!.Type);
+        Assert.Equal("SimKindStaff", afterChange.Record!.Type);
+    }
+
+
+    // ---- spec 011 T043: a NULL-price line stores a zero line discount ----
+
+    [Fact]
+    public void A_null_price_sales_line_with_a_non_zero_discount_stores_zero_discount_and_contributes_nothing()
+    {
+        var mapper = new SalesRowMapper(Mapping());
+
+        var mapped = mapper.MapLine(Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250),
+            ("SimItemId", 321), ("SimPrd", 501), ("SimRowGuid", Guid.NewGuid()),
+            ("SimQty", 4m), ("SimLineAmount", null), ("SimDisc", 250m)));
+
+        Assert.Null(mapped.RejectReason);
+        Assert.Equal(4m, mapped.Record!.Quantity);
+        Assert.Equal(0m, mapped.Record.GrossAmount);
+        Assert.Equal(0m, mapped.Record.LineDiscount);
+        Assert.True(mapped.Record.PriceWasNull);
+        Assert.Null(mapped.Warning);
+    }
+
+    [Fact]
+    public void A_null_price_sales_line_still_rejects_an_invalid_or_negative_discount()
+    {
+        var mapper = new SalesRowMapper(Mapping());
+        SourceRow RowWithDiscount(object? discount) => Row(
+            ("SimYear", (short)1404), ("SimCntr", (short)31), ("SimSerial", 1250),
+            ("SimItemId", 322), ("SimPrd", 501), ("SimRowGuid", Guid.NewGuid()),
+            ("SimQty", 4m), ("SimLineAmount", null), ("SimDisc", discount));
+
+        Assert.Equal(SalesRowMapper.AmountInvalid, mapper.MapLine(RowWithDiscount("bad")).RejectReason);
+        Assert.Equal(SalesRowMapper.DiscountNegative, mapper.MapLine(RowWithDiscount(-1m)).RejectReason);
     }
 }

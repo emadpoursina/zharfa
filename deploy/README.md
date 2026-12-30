@@ -198,8 +198,48 @@ docker compose -f deploy/docker-compose.yml run --rm api reconcile sales --month
 - It needs at least one succeeded sync, `ConnectionStrings__Mabna`, the allowlist, the source map and `ZHARFA_DATA_MODE`.
 - It prints one JSON line on stdout. In `production` the amounts are left out unless `--show-amounts` is given, so real
   totals stay on the screen and in the database.
-- Exit codes: `0` all metrics pass (unavailable metrics are listed but do not fail), `1` a mismatch (sign-off blocked),
+- Exit codes: `0` all metrics pass (for Release 1 commands unavailable metrics are listed but do not fail), `1` a
+  mismatch or, for `reconcile sales`, any unavailable metric (sign-off blocked),
   `2` an error (source unreachable, invalid map, no successful sync).
+
+## Release 2, Phase 8 finish: Sales Returns and Header Tax (specs 011)
+
+- **Return lines and headers:** `salesLine` carries sales-invoice lines only; return lines sync from the new
+  `salesReturnLine` entity mapped to the shared inventory-line table that Release 1 `purchaseLine` also reads
+  (same object and link shape, no line-level filter). Invoice lines attach only to invoices and return lines only
+  to returns, so a colliding key is harmless; foreign shared-table rows (purchase lines, vendor returns, other
+  operations) are skipped before mapping with no rejects or Data-quality issues. Return headers exclude not-final
+  documents (document number 0 or empty, `Ne 0` filter), store no representative, and include every final return
+  (unusual return types and returns without an original invoice link count). Data sync shows `sales_line` and
+  `sales_return_line` counts separately; `purchaseLine` and Release 1 purchasing are unchanged.
+- **Header tax and with-tax:** `salesInvoice.tax` and `salesReturn.tax` carry one header-level tax amount each; VAT
+  = invoice header tax − return header tax and with-tax total = net sales + VAT (a separate Overview card, never
+  labelled net sales). A mapped NULL header tax is zero; unmapped/unverified tax makes only VAT and with-tax
+  unavailable. Product-filter VAT is unavailable because header tax cannot be split by product.
+- **Customer type:** `pharmacy.type` + top-level `customerTypes.pharmacyValues` classify the customer master
+  (pharmacy/other/staff). Only pharmacy-kind counts in active/top pharmacies; all kinds count in company totals;
+  the Overview shows the server-computed `nonPharmacyNet` line. Single-column customer/representative keys keep
+  `pageColumn` optional (key paging fallback); a composite key requires a usable one.
+- **Data quality:** new issue type `sales-line-null-price` (12 types total) for non-cancelled invoice lines whose
+  price/amount was NULL and was imported with quantity and zero amount; NULL quantity/product keep prior
+  behavior and return lines reject a NULL price/amount as `amount-invalid`.
+- **Migration and stale copy:** `db/migrations/0015_sales_returns_and_tax.sql` (forward-only, idempotent) adds
+  header tax, `sales_line.price_was_null`, `pharmacy.type_value`, `sales_return_line`, `sales_copy_format` with
+  one deterministic per-table fully-read `signatures` jsonb value (source column names never exposed) and
+  rebuilds the sales functions/fingerprint. Map reasons always win; a missing/stale marker treats saved
+  signatures as never read, and a usable item whose signature is missing or differs makes only its dependent
+  figures unavailable with `resync-required`. Every successful sync writes the resulting per-table signature map in the same transaction: it removes signatures for tables not in the current mapping, keeps incremental signatures and replaces fully-read ones; this includes when no table was fully read and for a map with no sales entity (empty map, no failure), and sets format 2 only when at least one sales entity is mapped and every mapped sales entity has a recorded full load; failure rolls back data, signatures and marker.
+  It forces a full read only for a stale/missing marker or a differing mapped/read entity.
+- **Reconciliation:** `reconcile sales` reads invoice lines from `salesLine`, return lines from `salesReturnLine`
+  and header tax from the headers through fresh guarded keyset-paged source reads (no SQL shared with the system
+  functions), comparing `net`, `gross`, `returns`, `discounts` and `vat` exactly. A product-filter run records VAT
+  unavailable and is not `pass` (exit 1); a pharmacy filter selects whole documents so VAT is available; a stale
+  marker or per-table signature gap marks only the affected metrics unavailable with `resync-required` through
+  the same evaluation as Overview (not `pass`, exit 1). Release 1 `reconcile purchasing`/`reconcile
+  vendor-balance` are unchanged.
+- **Verification record:** the 2026-12-28/30 verified logical statuses and accounting answers are recorded in
+  `specs/010-real-sales-data/source-verification.md` (logical names only). The live source map stays `candidate`
+  until owner approval and the production-mode real-month reconcile remains the pending owner step.
 
 ## Development override (simulator data only)
 

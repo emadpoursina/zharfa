@@ -2,6 +2,7 @@ namespace Zharfa.Api.Tests.Purchasing;
 
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Zharfa.Api.Mabna.Sync;
 using Zharfa.Api.Purchasing;
 
@@ -25,7 +26,8 @@ public class SalesOverviewContractTests
     private static SalesOverviewResult UnavailableResult(params (string Figure, string Reason)[] unavailable) =>
         new(
             DiscountBasis: "lineAndDocument",
-            Totals: new SalesOverviewTotals(null, null, null, null, null, null, null),
+            Totals: new SalesOverviewTotals(null, null, null, null, null, null, null, null),
+            NonPharmacyNet: null,
             Comparison: null,
             Trend: [],
             ActivePharmacies: null,
@@ -39,18 +41,21 @@ public class SalesOverviewContractTests
     public void The_sales_object_carries_exactly_the_contract_fields()
     {
         Assert.Equal(
-            ["discountBasis", "totals", "comparison", "trend", "activePharmacies", "topPharmacies", "topProducts", "unavailable"],
+            ["discountBasis", "totals", "nonPharmacyNet", "comparison", "trend", "activePharmacies",
+             "topPharmacies", "topProducts", "unavailable"],
             PropertiesOf(typeof(SalesOverviewResult)));
     }
 
     [Fact]
-    public void The_totals_carry_exactly_the_seven_figures_with_no_pre_discount_field()
+    public void The_totals_carry_exactly_the_eight_figures_with_no_pre_discount_field()
     {
         // No pre-discount amount is displayed; a pre-discount figure, were one ever needed, is
         // computed server-side and invoice-only (invoice gross before discounts + invoice line and
         // document discounts; return discounts never enter it). Nothing is labelled "preDiscount".
         var properties = PropertiesOf(typeof(SalesOverviewTotals));
-        Assert.Equal(["net", "gross", "returns", "discounts", "vat", "vatInvoice", "vatReturn"], properties);
+        Assert.Equal(
+            ["net", "gross", "returns", "discounts", "vat", "vatInvoice", "vatReturn", "withTax"],
+            properties);
         Assert.DoesNotContain(properties, name => name.Contains("pre", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -67,6 +72,32 @@ public class SalesOverviewContractTests
 
         // No arithmetic over the sales totals in the browser: the figures are displayed as delivered.
         Assert.DoesNotContain("Number(sales.totals.", text, StringComparison.Ordinal);
+
+        // The with-tax total is a separate, clearly labelled card (never labelled net sales), and the
+        // stale-copy reason has a Persian label.
+        Assert.Contains("withTax", text, StringComparison.Ordinal);
+        Assert.Contains("فروش با احتساب ارزش افزوده", text, StringComparison.Ordinal);
+        Assert.Contains("resync-required", text, StringComparison.Ordinal);
+        Assert.Contains("فروش خالص", text, StringComparison.Ordinal);
+
+        // Spec 011 US4: the one short server-computed non-pharmacy line is rendered as delivered,
+        // never computed or filtered in the browser.
+        Assert.Contains("nonPharmacyNet", text, StringComparison.Ordinal);
+        Assert.Contains("سهم مشتریان غیرداروخانه", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Number(sales.nonPharmacyNet", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_non_pharmacy_line_formats_the_amount_once_with_faRialFromDecimal()
+    {
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "OverviewPurchasing.tsx"));
+
+        Assert.Contains("faRialFromDecimal(sales.nonPharmacyNet)", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("faRialFromDecimal(sales.nonPharmacyNet)} ریال", text, StringComparison.Ordinal);
+        // Purchasing rendering is unchanged.
+        Assert.Contains("faRialFromDecimal(overview.totals.vatInvoice)", text, StringComparison.Ordinal);
+        Assert.Contains("faRialFromDecimal(overview.totals.vatReturn)", text, StringComparison.Ordinal);
+        Assert.Contains("label=\"خرید خالص\"", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -136,6 +167,31 @@ public class SalesOverviewContractTests
         Assert.Empty(result.Unavailable.Where(entry => entry.Figure != "topProducts"));
     }
 
+    [Fact]
+    public void An_unusable_header_pharmacy_key_or_customer_type_blanks_non_pharmacy_net_with_its_own_reason()
+    {
+        var result = new SalesOverviewResult(
+            DiscountBasis: "lineAndDocument",
+            Totals: new SalesOverviewTotals("1000.0000", "1200.0000", "200.0000", "50.0000", "90.0000", "100.0000", "10.0000", "1090.0000"),
+            NonPharmacyNet: null,
+            Comparison: null,
+            Trend: [],
+            ActivePharmacies: null,
+            TopPharmacies: null,
+            TopProducts: [],
+            Unavailable: [
+                new SalesOverviewUnavailable("activePharmacies", SalesMetricAvailability.SourceItemUnverified),
+                new SalesOverviewUnavailable("topPharmacies", SalesMetricAvailability.SourceItemUnverified),
+                new SalesOverviewUnavailable("nonPharmacyNet", SalesMetricAvailability.SourceItemUnverified),
+            ]);
+
+        Assert.Null(result.NonPharmacyNet);
+        Assert.Equal("1000.0000", result.Totals.Net);
+        Assert.Equal("1090.0000", result.Totals.WithTax);
+        Assert.Contains(result.Unavailable,
+            entry => entry.Figure == "nonPharmacyNet" && entry.Reason == SalesMetricAvailability.SourceItemUnverified);
+    }
+
     // ---- serialization ----
 
     [Fact]
@@ -144,7 +200,8 @@ public class SalesOverviewContractTests
         var result = new SalesOverviewResult(
             DiscountBasis: "lineAndDocument",
             Totals: new SalesOverviewTotals(
-                "123456.0000", "150000.0000", "26544.0000", "3000.0000", "9000.0000", "10500.0000", "1500.0000"),
+                "123456.0000", "150000.0000", "26544.0000", "3000.0000", "9000.0000", "10500.0000", "1500.0000", "132456.0000"),
+            NonPharmacyNet: "24000.0000",
             Comparison: new SalesOverviewComparison("1405-07", "120000.0000", "3456.0000", "2.88"),
             Trend: [new SalesOverviewTrendPoint("1404-09", null, false), new SalesOverviewTrendPoint("1405-08", "123456.0000", true)],
             ActivePharmacies: 42,
@@ -158,6 +215,8 @@ public class SalesOverviewContractTests
         var sales = json.RootElement;
         Assert.Equal("lineAndDocument", sales.GetProperty("discountBasis").GetString());
         Assert.Equal("123456.0000", sales.GetProperty("totals").GetProperty("net").GetString());
+        Assert.Equal("132456.0000", sales.GetProperty("totals").GetProperty("withTax").GetString());
+        Assert.Equal("24000.0000", sales.GetProperty("nonPharmacyNet").GetString());
         Assert.Equal("2.88", sales.GetProperty("comparison").GetProperty("percent").GetString());
         Assert.Equal(42, sales.GetProperty("activePharmacies").GetInt32());
         Assert.Equal("~unknown", sales.GetProperty("topPharmacies")[0].GetProperty("key").GetString());
@@ -221,5 +280,96 @@ public class SalesOverviewContractTests
         var mapping = new SalesMapping(map.Map!, isProduction: false);
         Assert.Equal(SalesDiscountBasis.LineAndDocument, mapping.EffectiveSalesBasis(null));
         Assert.NotEqual(map.Map!.DiscountBasisValue, mapping.EffectiveSalesBasis(null));
+    }
+
+    private static JsonObject PromotedExampleMap()
+    {
+        var purchase = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "example", "purchase-source-map.example.json")))!.AsObject();
+        var sales = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "example", "sales-source-map.example.json")))!.AsObject();
+        var entities = purchase["entities"]!.AsObject();
+        foreach (var (name, entity) in sales["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        foreach (var top in new[] { "salesDiscountBasis", "productMaster", "customerTypes" })
+        {
+            purchase[top] = sales[top]!.DeepClone();
+        }
+
+        Promote(purchase);
+        return purchase;
+
+        static void Promote(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject obj:
+                    if (obj["status"] is JsonValue value && value.TryGetValue<string>(out var status) && status == "candidate")
+                    {
+                        obj["status"] = "confirmed";
+                    }
+
+                    foreach (var (_, child) in obj.ToList())
+                    {
+                        Promote(child);
+                    }
+
+                    break;
+                case JsonArray array:
+                    foreach (var child in array)
+                    {
+                        Promote(child);
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    [Fact]
+    public void Production_docDiscount_confirmation_after_sync_resyncs_net_only_and_never_leaks_signatures()
+    {
+        var beforeRoot = PromotedExampleMap();
+        beforeRoot["entities"]!["salesInvoice"]!["docDiscount"]!["status"] = "candidate";
+        var before = SourceMap.Parse(beforeRoot.ToJsonString()).Map!;
+        var saved = SalesCopySignatures.Build(new SalesMapping(before, isProduction: true));
+
+        var after = SourceMap.Parse(PromotedExampleMap().ToJsonString()).Map!;
+        var copy = new SalesCopyState(CopyCurrent: true, SavedSignatures: saved);
+        Assert.True(SyncRunner.RequiresFullSalesRead(2, new SalesMapping(after, isProduction: true), copy));
+
+        var reasons = SalesMetricAvailability.Evaluate(
+            after, isProduction: true, hasSucceededSync: true,
+            salesBasis: SalesDiscountBasis.LineAndDocument, copy: copy);
+        Assert.Equal(SalesMetricAvailability.ResyncRequired, reasons[SalesMetricAvailability.FigureNet]);
+        Assert.Equal(SalesMetricAvailability.ResyncRequired, reasons[SalesMetricAvailability.FigureWithTax]);
+        Assert.Null(reasons[SalesMetricAvailability.FigureVat]);
+
+        var row = new SalesOverviewService.MonthTotals(
+            Gross: 800_000m, Returns: 35_000m, Net: 765_000m, Discounts: 32_000m,
+            VatInvoice: 12_000m, VatReturn: 1_500m, Vat: 10_500m, WithTax: 775_500m);
+        var (totals, unavailable) = SalesOverviewService.AssembleTotals(reasons, row);
+        Assert.Null(totals.Net);
+        Assert.Null(totals.WithTax);
+        Assert.Equal("10500.0000", totals.Vat);
+        Assert.Contains(unavailable, entry => entry.Figure == "net" && entry.Reason == SalesMetricAvailability.ResyncRequired);
+        Assert.DoesNotContain(unavailable, entry => entry.Figure == "vat");
+
+        var result = new SalesOverviewResult(
+            "lineAndDocument", totals, null, null, [], null, null, null, unavailable);
+        var json = JsonSerializer.Serialize(result, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        Assert.DoesNotContain("Sim", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("signature", json, StringComparison.OrdinalIgnoreCase);
+
+        var synced = SalesCopySignatures.UpdateAfterFullReads(saved, new SalesMapping(after, isProduction: true), SalesCopySignatures.Tables);
+        var afterSync = new SalesCopyState(CopyCurrent: true, SavedSignatures: synced);
+        Assert.False(SyncRunner.RequiresFullSalesRead(2, new SalesMapping(after, isProduction: true), afterSync));
+        var available = SalesMetricAvailability.Evaluate(
+            after, isProduction: true, hasSucceededSync: true,
+            salesBasis: SalesDiscountBasis.LineAndDocument, copy: afterSync);
+        Assert.All(available, pair => Assert.Null(pair.Value));
     }
 }

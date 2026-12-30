@@ -15,9 +15,10 @@ public class DataQualitySqlTests
     private static DataQualityRule Rule(string id) => DataQualitySql.Rules.Single(rule => rule.Id == id);
 
     [Fact]
-    public void There_are_the_twenty_eight_rule_ids_of_the_data_model()
+    public void There_are_the_twenty_nine_rule_ids_of_the_data_model()
     {
-        // The twenty-four Phase 1-7 rules keep their exact order; the four Phase 8 rules are last.
+        // The twenty-four Phase 1-7 rules keep their exact order; the four Phase 8 rules from spec
+        // 010 follow, and spec 011 appends SLP2 last.
         var ids = DataQualitySql.Rules.Select(rule => rule.Id).ToArray();
 
         Assert.Equal(
@@ -29,6 +30,8 @@ public class DataQualitySqlTests
                 "MV5", "BR4", "BR5", "BR6", "DT3", "DT4", "DT5", "AM4", "DU2",
                 // Phase 8 (spec 010): the sales/receivables rules (T049).
                 "SLP1", "SDP1", "RDP1", "RCP1",
+                // Phase 8 finish (spec 011 US5): a sales line imported at zero with a NULL price.
+                "SLP2",
             },
             ids);
     }
@@ -89,9 +92,29 @@ public class DataQualitySqlTests
     }
 
     [Fact]
+    public void Sales_line_null_price_rule_flags_imported_zero_price_lines_only()
+    {
+        var rule = Rule("SLP2");
+
+        Assert.Equal(DataQualityCatalog.SalesLineNullPrice, rule.IssueType);
+        Assert.Equal("sales_line", rule.RecordKind);
+        Assert.Equal("price", rule.Field);
+        Assert.Equal("null-price", rule.Reason);
+        Assert.Contains("mabna.sales_line l JOIN mabna.sales_document d ON d.document_id = l.document_id", rule.Sql);
+        Assert.Contains("NOT d.cancelled", rule.Sql);
+        Assert.Contains("l.price_was_null", rule.Sql);
+        Assert.Contains("'sales_line:' || l.line_id", rule.Sql);
+        Assert.Contains("sales_document_id, sales_line_id", rule.Sql);
+        Assert.Contains("d.document_id, l.line_id", rule.Sql);
+        Assert.Contains("@runId", rule.Sql);
+        Assert.Contains("ON CONFLICT DO NOTHING", rule.Sql);
+        Assert.DoesNotContain("vat_amount", rule.Sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Every_release2_rule_excludes_cancelled_rows_and_uses_bound_parameters_only()
     {
-        foreach (var id in new[] { "SLP1", "SDP1", "RDP1", "RCP1" })
+        foreach (var id in new[] { "SLP1", "SDP1", "RDP1", "RCP1", "SLP2" })
         {
             var rule = Rule(id);
             // The cancelled exclusion is explicit on every rule (NOT d.cancelled / NOT c.cancelled).
@@ -117,7 +140,7 @@ public class DataQualitySqlTests
         Assert.Contains("sales_document_id", Rule("SDP1").Sql);
         Assert.Contains("receivable_document_id", Rule("RDP1").Sql);
         Assert.Contains("receivable_cheque_id", Rule("RCP1").Sql);
-        Assert.All(new[] { "SLP1", "SDP1", "RDP1", "RCP1" }, id => Assert.Contains("jalali_key", Rule(id).Sql));
+        Assert.All(new[] { "SLP1", "SDP1", "RDP1", "RCP1", "SLP2" }, id => Assert.Contains("jalali_key", Rule(id).Sql));
         Assert.All(new[] { "SDP1", "RDP1", "RCP1" }, id => Assert.Contains("pharmacy_source_key", Rule(id).Sql));
     }
 
@@ -146,6 +169,7 @@ public class DataQualitySqlTests
     [InlineData("DT5", "invalid-dates", "payment", "date", "future")]
     [InlineData("AM4", "inconsistent-amounts", "payable", "amount", "remaining-exceeds-face")]
     [InlineData("DU2", "duplicate-records", "payment", "number", "duplicate-reference")]
+    [InlineData("SLP2", "sales-line-null-price", "sales_line", "price", "null-price")]
     public void Each_rule_has_its_issue_type_kind_field_and_reason(string id, string issueType, string kind, string field, string reason)
     {
         var rule = Rule(id);
@@ -294,5 +318,26 @@ public class DataQualitySqlTests
 
         Assert.Contains("PARTITION BY d.doc_type, d.vendor_source_key, mabna.fn_search_key(", sql, StringComparison.Ordinal);
         Assert.Contains("vendor_source_key IS NOT NULL", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_examples_table_chooses_the_party_cell_and_header_by_record_kind()
+    {
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "DataQuality.tsx"));
+
+        // No fallback from vendor to pharmacy: sales/receivable examples show the pharmacy even when
+        // the API's vendor field carries «نامشخص».
+        Assert.DoesNotContain("example.vendor ?? example.pharmacy", text, StringComparison.Ordinal);
+        Assert.Contains("'sales_document'", text, StringComparison.Ordinal);
+        Assert.Contains("'sales_line'", text, StringComparison.Ordinal);
+        Assert.Contains("'receivable_document'", text, StringComparison.Ordinal);
+        Assert.Contains("'receivable_cheque'", text, StringComparison.Ordinal);
+        Assert.Contains("return isSalesExample(example) ? example.pharmacy ?? '—' : example.vendor ?? '—';", text, StringComparison.Ordinal);
+        Assert.Contains("{partyOf(example)}", text, StringComparison.Ordinal);
+        // Header switches: pharmacy for sales/receivables, vendor for purchases/financials.
+        Assert.Contains("return 'داروخانه';", text, StringComparison.Ordinal);
+        Assert.Contains("return 'تأمین‌کننده';", text, StringComparison.Ordinal);
+        Assert.Contains("{partyHeaderOf(issue.examples)}", text, StringComparison.Ordinal);
+        Assert.Contains("return 'تأمین‌کننده / داروخانه';", text, StringComparison.Ordinal);
     }
 }

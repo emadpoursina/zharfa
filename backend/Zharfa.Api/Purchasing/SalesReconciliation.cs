@@ -127,29 +127,22 @@ public sealed class SalesReconciliation(
             return Failed(command, basis, NoSuccessfulSyncText);
         }
 
-        // Per-metric availability (data-model.md §4). A missing/unusable salesDiscountBasis leaves
-        // the line-amount family unavailable; VAT does not depend on the basis.
-        var availability = SalesMetricAvailability.Evaluate(map, dataMode.IsProduction, hasSucceededSync: true, basis);
-        var reasons = SalesReconcileMetrics.All
-            .Select(metric => availability.TryGetValue(SalesReconcileMetrics.FigureOf(metric), out var reason) ? reason : null)
-            .ToList();
+        // Stale marker or per-table signature gaps: the shared evaluation marks only the
+        // affected metrics unavailable with resync-required (map reasons win); outcome not pass,
+        // exit 1. Overview and reconcile use the same decision function.
+        var copyState = await SalesCopyStateReader.ReadAsync(dataSource, cancellationToken);
+        var reasons = MetricReasons(
+            map, dataMode.IsProduction, basis, copyState.CopyCurrent, command.FilterKind, copyState);
 
-        // The system side is read whenever ANY metric is comparable: VAT does not need the basis,
-        // and the line-amount family does not need salesLine.vat, so a map with vat unmapped (the
-        // candidate map keeps it unknown) still compares net/gross/returns/discounts — only vat is
-        // listed unavailable (contracts/cli-and-config.md §1 items 5 and 7, tester flow6).
+        // The system side is read whenever ANY metric is comparable; the source side needs both
+        // headers (every metric depends on them) and reads the two line entities independently.
         var anyComparable = reasons.Any(reason => reason is null);
 
-        // The system side reads the single-definition function; when the basis is unusable the line
-        // amounts are not compared, so the basis parameter only has to be a valid value for the
-        // metrics that remain.
         var system = anyComparable
             ? await ReadSystemTotalsAsync(command, basis ?? SalesDiscountBasis.Line, cancellationToken)
             : null;
 
-        // The source side needs all three mapped entities; a missing entity leaves every metric that
-        // depends on it unavailable, so there is nothing to read when any of them is unmapped.
-        var source = mapping.SalesInvoice is not null && mapping.SalesReturn is not null && mapping.SalesLine is not null
+        var source = anyComparable && mapping.SalesInvoice is not null && mapping.SalesReturn is not null
             ? await ReadSourceTotalsAsync(mapping, command, basis, cancellationToken)
             : null;
 
@@ -175,6 +168,43 @@ public sealed class SalesReconciliation(
             StrictUnavailable: true);
     }
 
+    /// <summary>
+    /// Per-metric availability reasons in <see cref="SalesReconcileMetrics.All"/> order. A product
+    /// filter makes VAT unavailable (header tax cannot be split by product); a stale marker or a
+    /// per-table signature gap gives resync-required only to the affected metrics through the same
+    /// availability evaluation as Overview (map reasons win). Saved signatures are never logged.
+    /// </summary>
+    internal static IReadOnlyList<string?> MetricReasons(
+        SourceMap? map, bool isProduction, string? basis, bool copyCurrent, string? filterKind,
+        SalesCopyState? copyState = null)
+    {
+        var availability = SalesMetricAvailability.Evaluate(
+            map, isProduction, hasSucceededSync: true, basis, copyCurrent, copyState);
+        var reasons = SalesReconcileMetrics.All
+            .Select(metric => availability.TryGetValue(SalesReconcileMetrics.FigureOf(metric), out var reason) ? reason : null)
+            .ToList();
+
+        for (var i = 0; i < SalesReconcileMetrics.All.Count; i++)
+        {
+            if (string.Equals(filterKind, "product", StringComparison.Ordinal) &&
+                SalesReconcileMetrics.All[i] == SalesReconcileMetrics.Vat)
+            {
+                // VAT cannot be derived from header tax under a product filter.
+                if (reasons[i] is null)
+                {
+                    reasons[i] = SalesMetricAvailability.SourceItemUnmapped;
+                }
+
+                continue;
+            }
+
+            reasons[i] = SalesMetricAvailability.FilterKeyReason(
+                map, isProduction, filterKind, reasons[i], copyCurrent, copyState);
+        }
+
+        return reasons;
+    }
+
     private ReconciliationReport Failed(ReconcileCommand command, string? basis, string reason) =>
         ReconciliationReport.Failed(command.MonthText, command.FilterKind, command.FilterValue, basis, dataMode.Mode, reason);
 
@@ -189,7 +219,7 @@ public sealed class SalesReconciliation(
     private async Task<Totals> ReadSystemTotalsAsync(ReconcileCommand command, string basis, CancellationToken cancellationToken)
     {
         await using var cmd = dataSource.CreateCommand(
-            "SELECT gross, returns, net, discounts, vat_invoice, vat_return, vat " +
+            "SELECT gross, returns, net, discounts, vat_invoice, vat_return, vat, with_tax " +
             "FROM mabna.fn_sales_totals(" +
             "@year::smallint, @month::smallint, @pharmacy::text, @product::text, @basis::text)");
         cmd.Parameters.AddWithValue("year", command.Year);
@@ -209,9 +239,9 @@ public sealed class SalesReconciliation(
             Returns: reader.GetDecimal(1),
             Net: reader.GetDecimal(2),
             Discounts: reader.GetDecimal(3),
-            VatInvoice: reader.GetDecimal(4),
-            VatReturn: reader.GetDecimal(5),
-            Vat: reader.GetDecimal(6));
+            VatInvoice: reader.IsDBNull(4) ? null : reader.GetDecimal(4),
+            VatReturn: reader.IsDBNull(5) ? null : reader.GetDecimal(5),
+            Vat: reader.IsDBNull(6) ? null : reader.GetDecimal(6));
     }
 
     /// <summary>
@@ -229,20 +259,29 @@ public sealed class SalesReconciliation(
         var returns = await ReadHeadersAsync(pager, mapping.SalesReturn!, mapper.MapReturn, maxRejected, cancellationToken);
         var documents = invoices.Concat(returns).ToList();
 
-        // Only the documents of the period (and the pharmacy filter) carry lines into the totals, but
-        // the calculator takes every mapped row and applies the period itself.
-        var lines = await ReadLinesAsync(pager, mapping.SalesLine!, mapper,
-            documents.Select(d => d.SourceKey).ToHashSet(StringComparer.Ordinal), maxRejected, cancellationToken);
+        var invoiceKeys = invoices.Select(d => d.SourceKey).ToHashSet(StringComparer.Ordinal);
+        var returnKeys = returns.Select(d => d.SourceKey).ToHashSet(StringComparer.Ordinal);
+
+        // Invoice lines come only from salesLine and attach only to invoice headers; return lines
+        // come only from salesReturnLine and attach only to return headers. Foreign rows in the
+        // shared return-line table are skipped before mapping/reject counting.
+        var invoiceLines = mapping.SalesLine is not null
+            ? await ReadInvoiceLinesAsync(pager, mapping.SalesLine, mapper, invoiceKeys, maxRejected, cancellationToken)
+            : new List<SalesLineRecord>();
+        var returnLines = mapping.SalesReturnLine is not null
+            ? await ReadReturnLinesAsync(pager, mapping.SalesReturnLine, mapper, returnKeys, maxRejected, cancellationToken)
+            : new List<SalesReturnLineRecord>();
 
         var totals = SalesSourceTotalsCalculator.Compute(
             documents,
-            lines,
+            invoiceLines,
+            returnLines,
             command.Year,
             command.Month,
             command.FilterKind == "pharmacy" ? command.FilterValue : null,
             command.FilterKind == "product" ? command.FilterValue : null,
             basis ?? SalesDiscountBasis.Line,
-            vatMapped: mapping.SalesLine!.Vat is not null);
+            vatMapped: mapping.SalesInvoice!.Tax is not null && mapping.SalesReturn!.Tax is not null);
 
         return new Totals(totals.Gross, totals.Returns, totals.Net, totals.Discounts, totals.VatInvoice, totals.VatReturn, totals.Vat);
     }
@@ -282,11 +321,11 @@ public sealed class SalesReconciliation(
         return records;
     }
 
-    private static async Task<List<SalesLineRecord>> ReadLinesAsync(
+    private static async Task<List<SalesLineRecord>> ReadInvoiceLinesAsync(
         KeysetPager pager,
         SalesLineSource source,
         SalesRowMapper mapper,
-        IReadOnlySet<string> documentKeys,
+        IReadOnlySet<string> invoiceKeys,
         int maxRejected,
         CancellationToken cancellationToken)
     {
@@ -298,15 +337,60 @@ public sealed class SalesReconciliation(
         {
             foreach (var row in page)
             {
-                // Lines of documents that are not sales invoices/returns are skipped before mapping,
-                // as in the sync (purchase lines of the same table never enter the sales totals).
+                // Invoice lines attach only to invoice headers; lines of other documents are skipped
+                // before mapping, as in the sync.
                 var documentKey = PurchaseRowMapper.KeyOf(row, source.DocumentKey);
-                if (documentKey is not null && !documentKeys.Contains(documentKey))
+                if (documentKey is not null && !invoiceKeys.Contains(documentKey))
                 {
                     continue;
                 }
 
                 var mapped = mapper.MapLine(row);
+                if (mapped.RejectReason is not null)
+                {
+                    rejected++;
+                    continue;
+                }
+
+                records.Add(mapped.Record!);
+            }
+        }
+
+        if (rejected > maxRejected)
+        {
+            throw new SyncRowsRejectedException(
+                $"{source.Object}: {rejected} rows rejected; limit is {maxRejected}. Sync__MaxRejectedRows.");
+        }
+
+        return records;
+    }
+
+    private static async Task<List<SalesReturnLineRecord>> ReadReturnLinesAsync(
+        KeysetPager pager,
+        SalesReturnLineSource source,
+        SalesRowMapper mapper,
+        IReadOnlySet<string> returnKeys,
+        int maxRejected,
+        CancellationToken cancellationToken)
+    {
+        var records = new List<SalesReturnLineRecord>();
+        var rejected = 0;
+        await foreach (var page in pager.ReadPagesAsync(
+                           new KeysetRequest(source.Object, source.Columns, source.Key, Array.Empty<MabnaFilter>()),
+                           cancellationToken))
+        {
+            foreach (var row in page)
+            {
+                // Foreign rows of the shared inventory-line table (purchase lines, vendor returns,
+                // other operations, invoice-only keys, null keys) are skipped before mapping/reject
+                // counting and are never a reject or a Data-quality issue.
+                var documentKey = PurchaseRowMapper.KeyOf(row, source.DocumentKey);
+                if (documentKey is null || !returnKeys.Contains(documentKey))
+                {
+                    continue;
+                }
+
+                var mapped = mapper.MapReturnLine(row);
                 if (mapped.RejectReason is not null)
                 {
                     rejected++;

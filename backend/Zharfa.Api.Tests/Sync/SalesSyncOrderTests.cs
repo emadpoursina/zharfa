@@ -18,6 +18,7 @@ public class SalesSyncOrderTests
         Assert.Equal("sales_invoice", LogicalTables.SalesInvoice);
         Assert.Equal("sales_return", LogicalTables.SalesReturn);
         Assert.Equal("sales_line", LogicalTables.SalesLine);
+        Assert.Equal("sales_return_line", LogicalTables.SalesReturnLine);
         Assert.Equal("receivable_document", LogicalTables.ReceivableDocument);
         Assert.Equal("receivable_cheque", LogicalTables.ReceivableCheque);
     }
@@ -33,6 +34,7 @@ public class SalesSyncOrderTests
                 LogicalTables.SalesReturn,
                 LogicalTables.ReceivableDocument,
                 LogicalTables.SalesLine,
+                LogicalTables.SalesReturnLine,
                 LogicalTables.ReceivableCheque,
             ],
             LogicalTables.SalesSyncOrder);
@@ -71,6 +73,7 @@ public class SalesSyncOrderTests
         Assert.Null(demo.SalesInvoice);
         Assert.Null(demo.SalesReturn);
         Assert.Null(demo.SalesLine);
+        Assert.Null(demo.SalesReturnLine);
         Assert.Null(demo.ReceivableDocument);
         Assert.Null(demo.ReceivableCheque);
         Assert.False(demo.IsSalesDiscountBasisUsable);

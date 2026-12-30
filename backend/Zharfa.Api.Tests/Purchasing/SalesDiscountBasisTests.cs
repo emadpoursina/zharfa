@@ -176,4 +176,22 @@ public class SalesDiscountBasisTests
         Assert.Null(SalesDiscountBasis.Validate("line", isProduction: false, "lineAndDocument", "confirmed"));
         Assert.Null(SalesDiscountBasis.Validate(null, isProduction: true, "lineAndDocument", "candidate"));
     }
+
+    [Fact]
+    public void The_committed_example_map_declares_the_confirmed_sales_rules()
+    {
+        // Confirmed rules (spec 011): lineAndDocument basis, cancelled rule none on both headers and
+        // the shared product master; the committed example keeps every status candidate.
+        var sales = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "example", "sales-source-map.example.json")))!.AsObject();
+
+        Assert.Equal("lineAndDocument", sales["salesDiscountBasis"]!["value"]!.ToString());
+        Assert.True((bool)sales["productMaster"]!["shared"]!);
+        foreach (var name in new[] { "salesInvoice", "salesReturn" })
+        {
+            var cancelled = sales["entities"]![name]!["cancelled"]!.AsObject();
+            Assert.Equal("none", cancelled["rule"]!.ToString());
+            Assert.Equal("candidate", cancelled["status"]!.ToString());
+        }
+    }
 }

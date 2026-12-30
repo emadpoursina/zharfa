@@ -1,0 +1,134 @@
+using System.Text.RegularExpressions;
+
+namespace Zharfa.Api.Tests.Deploy;
+
+/// <summary>
+/// Spec 011 T057: the tester flows and API contract carry the corrected commands and fields —
+/// allowlist restart and started-job polling, cast fn_* calls, the issue type field, the Sim
+/// capture group, the separate fingerprint/financial snapshots and split Flow 7 assertions.
+/// </summary>
+public class TesterFlowDocsTests
+{
+    private static readonly string Quickstart =
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "specs", "quickstart.md"));
+
+    private static readonly string Api =
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "docs", "contracts-api.md"));
+
+    private static string Normalize(string text) => Regex.Replace(text, @"\s+", " ").Trim();
+
+    private static string Flow(string quickstart, string name)
+    {
+        var start = quickstart.IndexOf("## Flow " + name, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Flow {name} is missing");
+        var next = quickstart.IndexOf("\n## Flow ", start + 1, StringComparison.Ordinal);
+        return next < 0 ? quickstart[start..] : quickstart[start..next];
+    }
+
+    private static int Count(string text, string needle)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(needle, StringComparison.Ordinal);
+             i >= 0;
+             i = text.IndexOf(needle, i + needle.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    [Fact]
+    public void Flow2_restarts_the_api_after_each_allowlist_change_and_polls_the_started_job()
+    {
+        var flow2 = Flow(Quickstart, "2");
+
+        Assert.DoesNotContain(".jobs[0].status", Quickstart, StringComparison.Ordinal);
+        Assert.DoesNotContain("curl -s -X POST $A localhost:8080/api/admin/sync/run >/dev/null", Quickstart, StringComparison.Ordinal);
+        Assert.Contains("job=$(curl -s -X POST $A localhost:8080/api/admin/sync/run | jq -r '.job.id')", Quickstart, StringComparison.Ordinal);
+        Assert.Contains("localhost:8080/api/admin/sync/jobs/$job", Quickstart, StringComparison.Ordinal);
+
+        Assert.Equal(2, Count(flow2, "the allowlist is read at startup only"));
+        Assert.Equal(2, Count(flow2, "up -d --build api"));
+    }
+
+    [Fact]
+    public void Flow2_fingerprint_snapshot_excludes_the_four_tables_and_compares_them_separately()
+    {
+        var flow2 = Flow(Quickstart, "2");
+
+        var fingerprintLines = flow2.Split('\n')
+            .Where(line => line.Contains("fn_sync_fingerprint()", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(2, fingerprintLines.Count);
+        foreach (var line in fingerprintLines)
+        {
+            Assert.DoesNotContain("payable_document", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("payable_cheque", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("vendor_payment", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("payment_allocation", line, StringComparison.Ordinal);
+            Assert.Contains("'vendor','product','product_category','purchase_invoice','purchase_return','purchase_line'", line, StringComparison.Ordinal);
+        }
+
+        foreach (var table in new[] { "payable_document", "payable_cheque", "vendor_payment", "payment_allocation" })
+        {
+            Assert.Contains($"from mabna.{table}", flow2, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("/tmp/r1_fin_before", flow2, StringComparison.Ordinal);
+        Assert.Contains("/tmp/r1_fin_after", flow2, StringComparison.Ordinal);
+        Assert.Contains("diff /tmp/r1_fin_before /tmp/r1_fin_after", flow2, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Flows_4_and_6_cast_every_fn_call_to_its_sql_signature()
+    {
+        Assert.Contains("mabna.fn_sales_totals(1404::smallint,1::smallint,null,null,'lineAndDocument')", Quickstart, StringComparison.Ordinal);
+        Assert.Contains("mabna.fn_active_pharmacies(1404::smallint,1::smallint,array['SimKindPharmacy']::text[])", Quickstart, StringComparison.Ordinal);
+        Assert.Contains("mabna.fn_top_sales_pharmacies(1404::smallint,1::smallint,5,'lineAndDocument',array['SimKindPharmacy']::text[])", Quickstart, StringComparison.Ordinal);
+        Assert.Contains("mabna.fn_non_pharmacy_net_sales(1404::smallint,1::smallint,'lineAndDocument',array['SimKindPharmacy']::text[])", Quickstart, StringComparison.Ordinal);
+        Assert.Contains("mabna.fn_sales_lines(14040101::int,14040131::int,'lineAndDocument')", Quickstart, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("mabna.fn_sales_totals(1404,1,", Quickstart, StringComparison.Ordinal);
+        Assert.DoesNotContain("mabna.fn_active_pharmacies(1404,1,", Quickstart, StringComparison.Ordinal);
+        Assert.DoesNotContain("mabna.fn_top_sales_pharmacies(1404,1,", Quickstart, StringComparison.Ordinal);
+        Assert.DoesNotContain("mabna.fn_non_pharmacy_net_sales(1404,1,", Quickstart, StringComparison.Ordinal);
+        Assert.DoesNotContain("mabna.fn_sales_lines(14040101,14040131,", Quickstart, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Flow5_and_the_api_contract_select_the_issue_by_type_not_id()
+    {
+        Assert.Contains(".type==\"sales-line-null-price\"", Quickstart, StringComparison.Ordinal);
+        Assert.DoesNotContain(".id==\"sales-line-null-price\"", Quickstart, StringComparison.Ordinal);
+        Assert.Contains("type `sales-line-null-price`", Api, StringComparison.Ordinal);
+        Assert.DoesNotContain("id `sales-line-null-price`", Api, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Flow1_sim_check_captures_the_sim_identifier_group()
+    {
+        Assert.Contains("re.findall(r'(?:dbo\\.)?(Sim[A-Za-z0-9_]+)', text)", Quickstart, StringComparison.Ordinal);
+        Assert.DoesNotContain("re.findall(r'(?:dbo\\.)?Sim[A-Za-z0-9_]+', text)", Quickstart, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Flow7_separates_the_before_sync_and_after_sync_assertions()
+    {
+        var flow7 = Flow(Quickstart, "7");
+        var assertionStart = flow7.IndexOf("**Assertion**:", StringComparison.Ordinal);
+        Assert.True(assertionStart >= 0, "Flow 7 assertion is missing");
+        var assertion = Normalize(flow7[assertionStart..]);
+        var afterIndex = assertion.IndexOf("After Sync now", StringComparison.Ordinal);
+        Assert.True(afterIndex > 0, "Flow 7 must state the after-sync assertions separately");
+
+        var before = assertion[..afterIndex];
+        var after = assertion[afterIndex..];
+        Assert.Contains("before the sync (stale copy)", before, StringComparison.Ordinal);
+        Assert.Contains("`reconcile sales` exits 1", before, StringComparison.Ordinal);
+        Assert.DoesNotContain("format = 2", before, StringComparison.Ordinal);
+        Assert.Contains("`format = 2`", after, StringComparison.Ordinal);
+        Assert.Contains("`reconcile sales` exits 0", after, StringComparison.Ordinal);
+        Assert.DoesNotContain("after the sync the signatures match and nothing is forced", assertion, StringComparison.Ordinal);
+    }
+}

@@ -9,7 +9,8 @@ public sealed record SalesMasterRecord(
     string SourceKey,
     string NameFa,
     string? Code = null,
-    bool? IsActiveSource = null);
+    bool? IsActiveSource = null,
+    string? Type = null);
 
 /// <summary>Sales invoice/return header. <paramref name="DocType"/> is invoice|return from the entity.</summary>
 public sealed record SalesDocumentRecord(
@@ -23,9 +24,11 @@ public sealed record SalesDocumentRecord(
     int JalaliMonth,
     int JalaliDay,
     bool Cancelled,
-    decimal DocDiscount);
+    decimal DocDiscount,
+    decimal? Tax = null);
 
-/// <summary>Sales line. <paramref name="DocumentSourceKey"/> links to the header's source key.</summary>
+/// <summary>Sales invoice line. <paramref name="DocumentSourceKey"/> links to the header's source key.</summary>
+/// <param name="PriceWasNull">True when the line was imported at zero because its mapped price/amount was NULL and its quantity was present.</param>
 public sealed record SalesLineRecord(
     string DocumentSourceKey,
     string SourceKey,
@@ -33,7 +36,17 @@ public sealed record SalesLineRecord(
     decimal? Quantity,
     decimal GrossAmount,
     decimal LineDiscount,
-    decimal? VatAmount);
+    decimal? VatAmount,
+    bool PriceWasNull = false);
+
+/// <summary>Sales return line (quantity x verified price; no line VAT).</summary>
+public sealed record SalesReturnLineRecord(
+    string DocumentSourceKey,
+    string SourceKey,
+    string? ProductSourceKey,
+    decimal? Quantity,
+    decimal GrossAmount,
+    decimal LineDiscount);
 
 /// <summary>Receivable document row (synced and quality-checked only; no Phase 8 figure reads it).</summary>
 public sealed record ReceivableDocumentRecord(
@@ -88,14 +101,20 @@ public sealed class SalesRowMapper(SalesMapping mapping)
 
     public MappedRow<SalesMasterRecord> MapPharmacy(SourceRow row)
     {
-        var mapped = MapMaster(row, _mapping.Pharmacy!);
-        if (mapped.Record is null || _mapping.Pharmacy!.Code is null)
+        var source = _mapping.Pharmacy!;
+        var mapped = MapMaster(row, source);
+        if (mapped.Record is null)
         {
             return mapped;
         }
 
-        var code = PersianText.Normalize(PurchaseRowMapper.TextOrNull(row.Get(_mapping.Pharmacy.Code)));
-        return new MappedRow<SalesMasterRecord>(mapped.Record with { Code = code }, null, mapped.Warning);
+        var code = source.Code is null
+            ? mapped.Record.Code
+            : PersianText.Normalize(PurchaseRowMapper.TextOrNull(row.Get(source.Code)));
+        // Raw trimmed customer-type text; blank/NULL becomes NULL (classified at query time).
+        var type = source.Type is null ? null : PurchaseRowMapper.TextOrNull(row.Get(source.Type));
+        return new MappedRow<SalesMasterRecord>(
+            mapped.Record with { Code = code, Type = type }, null, mapped.Warning);
     }
 
     public MappedRow<SalesMasterRecord> MapRepresentative(SourceRow row)
@@ -132,15 +151,61 @@ public sealed class SalesRowMapper(SalesMapping mapping)
             return Reject<SalesLineRecord>(DocumentKeyMissing);
         }
 
-        if (!PurchaseRowMapper.TryProduct(row, line.Gross, out var gross))
+        decimal? quantity = null;
+        if (line.Quantity is not null && row.Get(line.Quantity) is { } rawQuantity)
         {
-            return Reject<SalesLineRecord>(AmountInvalid);
+            if (!PurchaseRowMapper.TryDecimal(rawQuantity, out var parsedQuantity))
+            {
+                return Reject<SalesLineRecord>(QuantityInvalid);
+            }
+
+            quantity = parsedQuantity;
         }
 
-        gross = PurchaseRowMapper.ApplySign(gross, line.GrossSign);
-        if (gross < 0)
+        // NULL-price sales line (spec 011 clarification a): a sales-invoice line whose mapped
+        // quantity is non-null and whose mapped gross input(s) are NULL (the single amount column,
+        // or a multiply factor such as price) imports with its quantity and a zero amount, flagged
+        // price_was_null. Non-numeric inputs still reject, and a NULL quantity keeps today's rule.
+        var grossInputsNull = false;
+        foreach (var column in line.Gross)
         {
-            return Reject<SalesLineRecord>(AmountNegative);
+            var raw = row.Get(column);
+            if (raw is null)
+            {
+                grossInputsNull = true;
+                continue;
+            }
+
+            if (!PurchaseRowMapper.TryDecimal(raw, out _))
+            {
+                return Reject<SalesLineRecord>(AmountInvalid);
+            }
+        }
+
+        decimal gross;
+        var priceWasNull = false;
+        if (grossInputsNull)
+        {
+            if (quantity is null)
+            {
+                return Reject<SalesLineRecord>(AmountInvalid);
+            }
+
+            gross = 0m;
+            priceWasNull = true;
+        }
+        else
+        {
+            if (!PurchaseRowMapper.TryProduct(row, line.Gross, out gross))
+            {
+                return Reject<SalesLineRecord>(AmountInvalid);
+            }
+
+            gross = PurchaseRowMapper.ApplySign(gross, line.GrossSign);
+            if (gross < 0)
+            {
+                return Reject<SalesLineRecord>(AmountNegative);
+            }
         }
 
         decimal lineDiscount = 0;
@@ -157,31 +222,75 @@ public sealed class SalesRowMapper(SalesMapping mapping)
             }
         }
 
+        // A NULL-price line contributes zero to every figure (spec 011 T043): its discount is
+        // validated above (invalid/negative still rejects) and then stored as 0 so it cannot lower
+        // net sales or trigger discount-exceeds-gross on the zero gross amount.
+        if (priceWasNull)
+        {
+            lineDiscount = 0m;
+        }
+
+        // salesLine.vat is retired: parsed for old maps, never read or stored.
+        string? productKey = line.ProductKey is null ? null : PurchaseRowMapper.KeyText(row.Get(line.ProductKey));
+        var record = new SalesLineRecord(documentKey, key, productKey, quantity, gross, lineDiscount, null, priceWasNull);
+        return new MappedRow<SalesLineRecord>(record, null, gross < lineDiscount ? DiscountExceedsGross : null);
+    }
+
+    public MappedRow<SalesReturnLineRecord> MapReturnLine(SourceRow row)
+    {
+        var line = _mapping.SalesReturnLine!;
+        var key = PurchaseRowMapper.KeyOf(row, line.KeyColumns);
+        if (key is null)
+        {
+            return Reject<SalesReturnLineRecord>(KeyMissing);
+        }
+
+        var documentKey = PurchaseRowMapper.KeyOf(row, line.DocumentKey);
+        if (documentKey is null)
+        {
+            return Reject<SalesReturnLineRecord>(DocumentKeyMissing);
+        }
+
+        // Strict: a NULL amount/price/quantity factor rejects as amount-invalid (no leniency).
+        if (!PurchaseRowMapper.TryProduct(row, line.Gross, out var gross))
+        {
+            return Reject<SalesReturnLineRecord>(AmountInvalid);
+        }
+
+        gross = PurchaseRowMapper.ApplySign(gross, line.GrossSign);
+        if (gross < 0)
+        {
+            return Reject<SalesReturnLineRecord>(AmountNegative);
+        }
+
+        decimal lineDiscount = 0;
+        if (line.LineDiscount is not null && row.Get(line.LineDiscount) is { } rawDiscount)
+        {
+            if (!PurchaseRowMapper.TryDecimal(rawDiscount, out lineDiscount))
+            {
+                return Reject<SalesReturnLineRecord>(AmountInvalid);
+            }
+
+            if (lineDiscount < 0)
+            {
+                return Reject<SalesReturnLineRecord>(DiscountNegative);
+            }
+        }
+
         decimal? quantity = null;
         if (line.Quantity is not null && row.Get(line.Quantity) is { } rawQuantity)
         {
             if (!PurchaseRowMapper.TryDecimal(rawQuantity, out var parsedQuantity))
             {
-                return Reject<SalesLineRecord>(QuantityInvalid);
+                return Reject<SalesReturnLineRecord>(QuantityInvalid);
             }
 
             quantity = parsedQuantity;
         }
 
-        decimal? vat = null;
-        if (line.Vat is not null && row.Get(line.Vat) is { } rawVat)
-        {
-            if (!PurchaseRowMapper.TryDecimal(rawVat, out var parsedVat))
-            {
-                return Reject<SalesLineRecord>(VatInvalid);
-            }
-
-            vat = parsedVat;
-        }
-
         string? productKey = line.ProductKey is null ? null : PurchaseRowMapper.KeyText(row.Get(line.ProductKey));
-        var record = new SalesLineRecord(documentKey, key, productKey, quantity, gross, lineDiscount, vat);
-        return new MappedRow<SalesLineRecord>(record, null, gross < lineDiscount ? DiscountExceedsGross : null);
+        var record = new SalesReturnLineRecord(documentKey, key, productKey, quantity, gross, lineDiscount);
+        return new MappedRow<SalesReturnLineRecord>(record, null, gross < lineDiscount ? DiscountExceedsGross : null);
     }
 
     public MappedRow<ReceivableDocumentRecord> MapReceivableDocument(SourceRow row)
@@ -328,21 +437,52 @@ public sealed class SalesRowMapper(SalesMapping mapping)
             }
         }
 
+        // Header tax: usable column present and raw NULL -> 0; non-numeric/negative rejects;
+        // unmapped/unusable field -> NULL (never read).
+        decimal? tax = null;
+        if (source.Tax is not null)
+        {
+            var rawTax = row.Get(source.Tax);
+            if (rawTax is null)
+            {
+                tax = 0m;
+            }
+            else
+            {
+                if (!PurchaseRowMapper.TryDecimal(rawTax, out var parsedTax))
+                {
+                    return Reject<SalesDocumentRecord>(AmountInvalid);
+                }
+
+                if (parsedTax < 0)
+                {
+                    return Reject<SalesDocumentRecord>(AmountNegative);
+                }
+
+                tax = parsedTax;
+            }
+        }
+
         var cancelled = source.CancelledColumn is not null &&
                         PurchaseRowMapper.ValueEquals(row.Get(source.CancelledColumn), source.CancelledValue);
+        // Returns have no representative of their own: always NULL, even with an old map.
+        var representativeKey = docType == SalesMapping.ReturnType || source.RepresentativeKey is null
+            ? null
+            : PurchaseRowMapper.KeyText(row.Get(source.RepresentativeKey));
 
         return new MappedRow<SalesDocumentRecord>(new SalesDocumentRecord(
             key,
             docType,
             source.Number is null ? null : PurchaseRowMapper.TextOrNull(row.Get(source.Number)),
             source.PharmacyKey is null ? null : PurchaseRowMapper.KeyText(row.Get(source.PharmacyKey)),
-            source.RepresentativeKey is null ? null : PurchaseRowMapper.KeyText(row.Get(source.RepresentativeKey)),
+            representativeKey,
             date.Gregorian,
             date.JalaliYear,
             date.JalaliMonth,
             date.JalaliDay,
             cancelled,
-            discount));
+            discount,
+            tax));
     }
 
     private static MappedRow<T> Reject<T>(string reason) where T : class => new(null, reason);

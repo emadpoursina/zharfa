@@ -172,6 +172,23 @@ public sealed class SourceMapProductMaster
     public string? Status { get; set; }
 }
 
+/// <summary>
+/// Top-level customer-type mapping (Phase 8 finish, 011): which raw customer-type values mean a
+/// pharmacy. Every other non-blank value on an existing master row is known other/staff; a missing
+/// master row or a blank/NULL type is unknown.
+/// </summary>
+public sealed class SourceMapCustomerTypes
+{
+    /// <summary>Normalized text values that classify a customer as a pharmacy (numbers as invariant text).</summary>
+    public List<string> PharmacyValues { get; } = new();
+
+    /// <summary>confirmed | corrected | candidate | unknown.</summary>
+    public string? Status { get; set; }
+
+    /// <summary>True when the item was present but its shape is not an array of non-blank strings/numbers.</summary>
+    public bool ShapeInvalid { get; set; }
+}
+
 /// <summary>One mapped source entity (vendor, product, invoice, return, line).</summary>
 public sealed class SourceMapEntity
 {
@@ -199,10 +216,19 @@ public sealed class SourceMapEntity
     public SourceMapField? Number { get; set; }
     public SourceMapField? VendorKey { get; set; }
     public SourceMapField? DocDiscount { get; set; }
+
+    /// <summary>Header tax column (salesInvoice.tax, salesReturn.tax): one amount per document.</summary>
+    public SourceMapField? Tax { get; set; }
+
+    /// <summary>Customer type column (pharmacy.type): raw value stored and classified at query time.</summary>
+    public SourceMapField? Type { get; set; }
+
     public SourceMapField? DocumentKey { get; set; }
     public SourceMapField? ProductKey { get; set; }
     public SourceMapField? Quantity { get; set; }
     public SourceMapField? LineDiscount { get; set; }
+
+    /// <summary>Retired line VAT (<c>salesLine.vat</c>): still parsed for old maps, never read.</summary>
     public SourceMapField? Vat { get; set; }
 
     /// <summary>Phase 2, optional: the vendor code shown to users (vendor entity only).</summary>
@@ -301,11 +327,18 @@ public sealed class SourceMap
     /// <summary>Top-level shared-product-master marker; null when the map does not declare one.</summary>
     public SourceMapProductMaster? ProductMaster { get; private set; }
 
+    /// <summary>Top-level customer-type mapping; null when the map does not declare one.</summary>
+    public SourceMapCustomerTypes? CustomerTypes { get; set; }
+
     public SourceMapEntity? Pharmacy { get; private set; }
     public SourceMapEntity? SalesRepresentative { get; private set; }
     public SourceMapEntity? SalesInvoice { get; private set; }
     public SourceMapEntity? SalesReturn { get; private set; }
     public SourceMapEntity? SalesLine { get; private set; }
+
+    /// <summary>Return lines (shared source object with purchaseLine); optional for old maps.</summary>
+    public SourceMapEntity? SalesReturnLine { get; set; }
+
     public SourceMapEntity? ReceivableDocument { get; private set; }
     public SourceMapEntity? ReceivableCheque { get; private set; }
 
@@ -478,6 +511,60 @@ public sealed class SourceMap
                 map.ProductMaster = master;
             }
 
+            if (root.TryGetProperty("customerTypes", out var customerTypes))
+            {
+                var item = new SourceMapCustomerTypes();
+                if (customerTypes.ValueKind != JsonValueKind.Object)
+                {
+                    item.ShapeInvalid = true;
+                }
+                else
+                {
+                    if (TryString(customerTypes, "status", out var ctStatus))
+                    {
+                        item.Status = ctStatus;
+                    }
+
+                    if (customerTypes.TryGetProperty("pharmacyValues", out var pharmacyValues))
+                    {
+                        if (pharmacyValues.ValueKind != JsonValueKind.Array)
+                        {
+                            item.ShapeInvalid = true;
+                        }
+                        else
+                        {
+                            foreach (var value in pharmacyValues.EnumerateArray())
+                            {
+                                if (value.ValueKind == JsonValueKind.String)
+                                {
+                                    var text = value.GetString()?.Trim() ?? string.Empty;
+                                    if (text.Length == 0)
+                                    {
+                                        item.ShapeInvalid = true;
+                                    }
+                                    else
+                                    {
+                                        item.PharmacyValues.Add(text);
+                                    }
+                                }
+                                else if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number))
+                                {
+                                    item.PharmacyValues.Add(number == decimal.Truncate(number)
+                                        ? decimal.Truncate(number).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+                                        : number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                                }
+                                else
+                                {
+                                    item.ShapeInvalid = true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                map.CustomerTypes = item;
+            }
+
             if (!root.TryGetProperty("entities", out var entities) ||
                 entities.ValueKind != JsonValueKind.Object)
             {
@@ -505,6 +592,7 @@ public sealed class SourceMap
             map.SalesInvoice = ReadEntity(entities, "salesInvoice");
             map.SalesReturn = ReadEntity(entities, "salesReturn");
             map.SalesLine = ReadEntity(entities, "salesLine");
+            map.SalesReturnLine = ReadEntity(entities, "salesReturnLine");
             map.ReceivableDocument = ReadEntity(entities, "receivableDocument");
             map.ReceivableCheque = ReadEntity(entities, "receivableCheque");
 
@@ -645,6 +733,8 @@ public sealed class SourceMap
         entity.Number = ReadField(element, "number");
         entity.VendorKey = ReadField(element, "vendorKey");
         entity.DocDiscount = ReadField(element, "docDiscount");
+        entity.Tax = ReadField(element, "tax");
+        entity.Type = ReadField(element, "type");
         entity.DocumentKey = ReadField(element, "documentKey");
         entity.ProductKey = ReadField(element, "productKey");
         entity.Quantity = ReadField(element, "quantity");
@@ -886,9 +976,10 @@ public sealed class SourceMap
     }
 
     /// <summary>
-    /// A filter or cancelled value: a string, a decimal number, or null when the
-    /// JSON value is neither (or a number outside decimal range). Null makes the
-    /// validator report <c>filter-value-invalid</c>; parsing never throws.
+    /// A filter or cancelled value: a string, a whole number that fits in <see cref="long"/>
+    /// (kept as <c>long</c> so the SQL parameter stays integer-typed, not decimal), a decimal
+    /// number for the rest, or null when the JSON value is neither (or a number outside decimal
+    /// range). Null makes the validator report <c>filter-value-invalid</c>; parsing never throws.
     /// </summary>
     private static object? ReadScalar(JsonElement value)
     {
@@ -897,7 +988,18 @@ public sealed class SourceMap
             case JsonValueKind.String:
                 return value.GetString();
             case JsonValueKind.Number:
-                return value.TryGetDecimal(out var number) ? number : null;
+                if (!value.TryGetDecimal(out var number))
+                {
+                    return null;
+                }
+
+                if (number == decimal.Truncate(number) &&
+                    number >= long.MinValue && number <= long.MaxValue)
+                {
+                    return (long)number;
+                }
+
+                return number;
             default:
                 return null;
         }

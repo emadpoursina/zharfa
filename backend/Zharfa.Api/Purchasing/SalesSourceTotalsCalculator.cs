@@ -15,9 +15,10 @@ using Zharfa.Api.Mabna.Sync;
 /// <param name="Returns">Σ line amount of returns (positive figure).</param>
 /// <param name="Net">Gross − returns (may be negative; excl. VAT, by document date).</param>
 /// <param name="Discounts">Σ (line discount + document-discount share) of invoices and returns.</param>
-/// <param name="VatInvoice">Σ VAT of invoices; null when the VAT column is not mapped.</param>
-/// <param name="VatReturn">Σ VAT of returns; null when the VAT column is not mapped.</param>
-/// <param name="Vat">VatInvoice − VatReturn; null when the VAT column is not mapped.</param>
+/// <param name="VatInvoice">Σ header tax of invoices; null when header tax is unavailable or a product filter is set.</param>
+/// <param name="VatReturn">Σ header tax of returns; null when header tax is unavailable or a product filter is set.</param>
+/// <param name="Vat">VatInvoice − VatReturn; null when header tax is unavailable or a product filter is set.</param>
+/// <param name="WithTax">Net + Vat; null when either is unavailable or a product filter is set.</param>
 /// <param name="DocumentCount">Non-cancelled documents of the month that match the pharmacy filter.</param>
 public sealed record SalesTotals(
     decimal Gross,
@@ -27,6 +28,7 @@ public sealed record SalesTotals(
     decimal? VatInvoice,
     decimal? VatReturn,
     decimal? Vat,
+    decimal? WithTax,
     int DocumentCount);
 
 public static class SalesSourceTotalsCalculator
@@ -35,18 +37,9 @@ public static class SalesSourceTotalsCalculator
     public const string ReturnType = "return";
 
     /// <summary>
-    /// Computes the totals of one month and filter.
+    /// Computes the totals of one month and filter from a single line list (legacy shape): a line
+    /// attaches to the header type whose key matches; an unlinked or ambiguous line is skipped.
     /// </summary>
-    /// <param name="documents">Mapped sales headers (invoices and returns), in read order; a duplicate key keeps its last row.</param>
-    /// <param name="lines">Mapped sales lines, in read order. A line links to the header with its document key; a line
-    /// with no header, or with both an invoice and a return of that key, is not a sales line (the sync skips it).</param>
-    /// <param name="jalaliYear">Jalali year of the period.</param>
-    /// <param name="jalaliMonth">Jalali month of the period (1–12).</param>
-    /// <param name="pharmacySourceKey">Pharmacy filter on the header, or null for every pharmacy.</param>
-    /// <param name="productSourceKey">Product filter on the line, applied after allocation; the allocation of a
-    /// document always uses all of its lines.</param>
-    /// <param name="discountBasis"><c>line</c> or <c>lineAndDocument</c>.</param>
-    /// <param name="vatMapped">False when the VAT column is not mapped: the VAT figures are then null.</param>
     public static SalesTotals Compute(
         IReadOnlyList<SalesDocumentRecord> documents,
         IReadOnlyList<SalesLineRecord> lines,
@@ -61,42 +54,75 @@ public static class SalesSourceTotalsCalculator
         ArgumentNullException.ThrowIfNull(lines);
         ArgumentException.ThrowIfNullOrWhiteSpace(discountBasis);
 
-        var invoices = new Dictionary<string, SalesDocumentRecord>(StringComparer.Ordinal);
-        var returns = new Dictionary<string, SalesDocumentRecord>(StringComparer.Ordinal);
-        foreach (var document in documents)
-        {
-            if (document.DocType == InvoiceType)
-            {
-                invoices[document.SourceKey] = document;
-            }
-            else if (document.DocType == ReturnType)
-            {
-                returns[document.SourceKey] = document;
-            }
-        }
-
-        var linesByDocument = new Dictionary<string, Dictionary<string, SalesLineRecord>>(StringComparer.Ordinal);
+        var invoices = BuildHeaders(documents, InvoiceType);
+        var returns = BuildHeaders(documents, ReturnType);
+        var invoiceLines = new List<SalesLineRecord>();
+        var returnLines = new List<SalesLineRecord>();
         foreach (var line in lines)
         {
-            // Linked to exactly one header type. Unlinked or ambiguous lines are not sales lines.
-            var isInvoice = invoices.ContainsKey(line.DocumentSourceKey);
-            var isReturn = returns.ContainsKey(line.DocumentSourceKey);
-            if (isInvoice == isReturn)
+            var hasInvoice = invoices.ContainsKey(line.DocumentSourceKey);
+            var hasReturn = returns.ContainsKey(line.DocumentSourceKey);
+            if (hasInvoice == hasReturn)
             {
                 continue;
             }
 
-            if (!linesByDocument.TryGetValue(line.DocumentSourceKey, out var group))
-            {
-                group = new Dictionary<string, SalesLineRecord>(StringComparer.Ordinal);
-                linesByDocument[line.DocumentSourceKey] = group;
-            }
-
-            // A duplicate line key inside one document keeps its last row, as the upsert does.
-            group[line.SourceKey] = line;
+            (hasInvoice ? invoiceLines : returnLines).Add(line);
         }
 
+        return ComputeCore(documents, invoiceLines, returnLines, jalaliYear, jalaliMonth,
+            pharmacySourceKey, productSourceKey, discountBasis, vatMapped);
+    }
+
+    /// <summary>
+    /// Computes the totals of one month and filter from independent invoice and return line lists
+    /// (spec 011): invoice lines belong only to invoice headers and return lines only to return
+    /// headers, so a header-key collision never mixes the two.
+    /// </summary>
+    public static SalesTotals Compute(
+        IReadOnlyList<SalesDocumentRecord> documents,
+        IReadOnlyList<SalesLineRecord> invoiceLines,
+        IReadOnlyList<SalesReturnLineRecord> returnLines,
+        int jalaliYear,
+        int jalaliMonth,
+        string? pharmacySourceKey,
+        string? productSourceKey,
+        string discountBasis,
+        bool vatMapped)
+    {
+        ArgumentNullException.ThrowIfNull(documents);
+        ArgumentNullException.ThrowIfNull(invoiceLines);
+        ArgumentNullException.ThrowIfNull(returnLines);
+        ArgumentException.ThrowIfNullOrWhiteSpace(discountBasis);
+
+        var convertedReturns = returnLines
+            .Select(line => new SalesLineRecord(
+                line.DocumentSourceKey, line.SourceKey, line.ProductSourceKey, line.Quantity, line.GrossAmount, line.LineDiscount, null))
+            .ToList();
+        return ComputeCore(documents, invoiceLines, convertedReturns, jalaliYear, jalaliMonth,
+            pharmacySourceKey, productSourceKey, discountBasis, vatMapped);
+    }
+
+    private static SalesTotals ComputeCore(
+        IReadOnlyList<SalesDocumentRecord> documents,
+        IReadOnlyList<SalesLineRecord> invoiceLines,
+        IReadOnlyList<SalesLineRecord> returnLines,
+        int jalaliYear,
+        int jalaliMonth,
+        string? pharmacySourceKey,
+        string? productSourceKey,
+        string discountBasis,
+        bool vatMapped)
+    {
+        var invoices = BuildHeaders(documents, InvoiceType);
+        var returns = BuildHeaders(documents, ReturnType);
+        var invoiceLinesByDocument = GroupLines(invoices, invoiceLines);
+        var returnLinesByDocument = GroupLines(returns, returnLines);
+
         var lineAndDocument = string.Equals(discountBasis.Trim(), SalesDiscountBasis.LineAndDocument, StringComparison.OrdinalIgnoreCase);
+        // Header tax cannot be split by product: a product-filtered VAT is unavailable, never
+        // apportioned or zero (spec 011 FR-019).
+        var includeVat = vatMapped && productSourceKey is null;
 
         decimal gross = 0;
         decimal returned = 0;
@@ -105,7 +131,11 @@ public static class SalesSourceTotalsCalculator
         decimal vatReturn = 0;
         var documentCount = 0;
 
-        foreach (var (headers, type) in new[] { (invoices.Values, InvoiceType), (returns.Values, ReturnType) })
+        foreach (var (headers, type, linesByDocument) in new[]
+                 {
+                     (invoices.Values, InvoiceType, invoiceLinesByDocument),
+                     (returns.Values, ReturnType, returnLinesByDocument),
+                 })
         {
             foreach (var header in headers)
             {
@@ -115,6 +145,19 @@ public static class SalesSourceTotalsCalculator
                 }
 
                 documentCount++;
+                if (includeVat)
+                {
+                    var headerTax = Round4(header.Tax ?? 0m);
+                    if (type == InvoiceType)
+                    {
+                        vatInvoice += headerTax;
+                    }
+                    else
+                    {
+                        vatReturn += headerTax;
+                    }
+                }
+
                 if (!linesByDocument.TryGetValue(header.SourceKey, out var group))
                 {
                     continue;
@@ -140,30 +183,70 @@ public static class SalesSourceTotalsCalculator
 
                     // Discounts: the line discount plus this line's share of the document discount.
                     discounts += Round4(line.LineDiscount) + shares[i];
-                    var vat = line.VatAmount is null ? 0m : Round4(line.VatAmount.Value);
                     if (type == InvoiceType)
                     {
                         gross += lineAmount;
-                        vatInvoice += vat;
                     }
                     else
                     {
                         returned += lineAmount;
-                        vatReturn += vat;
                     }
                 }
             }
         }
 
+        var net = gross - returned;
+        var vat = includeVat ? vatInvoice - vatReturn : (decimal?)null;
         return new SalesTotals(
             Gross: gross,
             Returns: returned,
-            Net: gross - returned,
+            Net: net,
             Discounts: discounts,
-            VatInvoice: vatMapped ? vatInvoice : null,
-            VatReturn: vatMapped ? vatReturn : null,
-            Vat: vatMapped ? vatInvoice - vatReturn : null,
+            VatInvoice: includeVat ? vatInvoice : null,
+            VatReturn: includeVat ? vatReturn : null,
+            Vat: vat,
+            WithTax: includeVat ? net + vat!.Value : null,
             DocumentCount: documentCount);
+    }
+
+    private static Dictionary<string, SalesDocumentRecord> BuildHeaders(
+        IReadOnlyList<SalesDocumentRecord> documents, string docType)
+    {
+        var headers = new Dictionary<string, SalesDocumentRecord>(StringComparer.Ordinal);
+        foreach (var document in documents)
+        {
+            if (document.DocType == docType)
+            {
+                headers[document.SourceKey] = document;
+            }
+        }
+
+        return headers;
+    }
+
+    private static Dictionary<string, Dictionary<string, SalesLineRecord>> GroupLines(
+        Dictionary<string, SalesDocumentRecord> headers,
+        IReadOnlyList<SalesLineRecord> lines)
+    {
+        var grouped = new Dictionary<string, Dictionary<string, SalesLineRecord>>(StringComparer.Ordinal);
+        foreach (var line in lines)
+        {
+            if (!headers.ContainsKey(line.DocumentSourceKey))
+            {
+                continue;
+            }
+
+            if (!grouped.TryGetValue(line.DocumentSourceKey, out var group))
+            {
+                group = new Dictionary<string, SalesLineRecord>(StringComparer.Ordinal);
+                grouped[line.DocumentSourceKey] = group;
+            }
+
+            // A duplicate line key inside one document keeps its last row, as the upsert does.
+            group[line.SourceKey] = line;
+        }
+
+        return grouped;
     }
 
     private static bool InPeriod(SalesDocumentRecord header, int jalaliYear, int jalaliMonth, string? pharmacySourceKey) =>

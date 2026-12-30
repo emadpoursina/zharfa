@@ -88,7 +88,9 @@ public sealed class DataQualityService(NpgsqlDataSource db, DataModeOptions data
     // Phase 8 (spec 010, T053): the sales/receivables kinds resolve through their scope ids — the
     // sales line joins its document (number, Jalali date, pharmacy) and its product; the receivable
     // document/cheque join the pharmacy by their own scope. A missing pharmacy or product name is
-    // shown as «نامشخص» by the reader, never dropped.
+    // shown as «نامشخص» by the reader, never dropped. Spec 011's sales-line-null-price issue uses
+    // the same sales_line scope/join, so its examples show the document number, Jalali date,
+    // pharmacy/product where available and the «قیمت» field label from the catalog.
     // Payables and payments carry no id column on the issue row, so they resolve through record_ref
     // (the prefixes of the Financial rules, plus DU2's 'payment:'); their date and vendor key are stamped
     // on the issue row.

@@ -33,6 +33,14 @@
       },
       "change": {
         "strategy": "full"
+      },
+      "type": {
+        "column": "SimPharmacyType",
+        "status": "candidate"
+      },
+      "pageColumn": {
+        "column": "SimPharmacyPage",
+        "status": "candidate"
       }
     },
     "salesRepresentative": {
@@ -50,6 +58,10 @@
       },
       "change": {
         "strategy": "full"
+      },
+      "pageColumn": {
+        "column": "SimRepPage",
+        "status": "candidate"
       }
     },
     "salesInvoice": {
@@ -66,7 +78,11 @@
         }
       ],
       "key": {
-        "column": "SimDocId",
+        "columns": [
+          "SimDocYear",
+          "SimDocNo",
+          "SimDocSerial"
+        ],
         "status": "candidate"
       },
       "number": {
@@ -97,40 +113,54 @@
       "change": {
         "strategy": "rowversion",
         "column": "SimRowVer"
+      },
+      "pageColumn": {
+        "column": "SimDocId",
+        "status": "candidate"
+      },
+      "tax": {
+        "column": "SimTax",
+        "status": "candidate"
       }
     },
     "salesReturn": {
-      "object": "dbo.SimSalesDoc",
+      "object": "dbo.SimInvDoc",
       "kind": "table",
       "hostFiltered": false,
       "status": "candidate",
       "filter": [
         {
-          "column": "SimDocKind",
+          "column": "SimOpCode",
           "op": "Eq",
-          "value": 22,
+          "value": 23,
+          "status": "candidate"
+        },
+        {
+          "column": "SimDocNumber",
+          "op": "Ne",
+          "value": 0,
           "status": "candidate"
         }
       ],
       "key": {
-        "column": "SimDocId",
+        "columns": [
+          "SimDocYear",
+          "SimDocNo",
+          "SimDocSerial"
+        ],
         "status": "candidate"
       },
       "number": {
-        "column": "SimDocNo",
+        "column": "SimDocNumber",
         "status": "candidate"
       },
       "pharmacyKey": {
         "column": "SimPharmacyId",
         "status": "candidate"
       },
-      "representativeKey": {
-        "column": "SimRepId",
-        "status": "candidate"
-      },
       "date": {
         "column": "SimDocDate",
-        "format": "jalaliInt",
+        "format": "jalaliText",
         "status": "candidate"
       },
       "docDiscount": {
@@ -142,8 +172,16 @@
         "status": "candidate"
       },
       "change": {
-        "strategy": "rowversion",
-        "column": "SimRowVer"
+        "strategy": "idWatermark",
+        "column": "DocID"
+      },
+      "pageColumn": {
+        "column": "DocID",
+        "status": "candidate"
+      },
+      "tax": {
+        "column": "SimTax",
+        "status": "candidate"
       }
     },
     "salesLine": {
@@ -156,7 +194,11 @@
         "status": "candidate"
       },
       "documentKey": {
-        "column": "SimDocId",
+        "columns": [
+          "SimDocYear",
+          "SimDocNo",
+          "SimDocSerial"
+        ],
         "status": "candidate"
       },
       "productKey": {
@@ -176,13 +218,54 @@
         "column": "SimDisc",
         "status": "candidate"
       },
-      "vat": {
-        "column": "SimVat",
-        "status": "candidate"
-      },
       "change": {
         "strategy": "idWatermark",
         "column": "SimItemId"
+      }
+    },
+    "salesReturnLine": {
+      "object": "dbo.SimInvDocItem",
+      "kind": "table",
+      "hostFiltered": false,
+      "status": "candidate",
+      "key": {
+        "column": "SimLineId",
+        "status": "candidate"
+      },
+      "pageColumn": {
+        "column": "SimLinePage",
+        "status": "candidate"
+      },
+      "documentKey": {
+        "columns": [
+          "SimDocYear",
+          "SimDocNo",
+          "SimDocSerial"
+        ],
+        "status": "candidate"
+      },
+      "productKey": {
+        "column": "SimProductId",
+        "status": "candidate"
+      },
+      "quantity": {
+        "column": "SimQuantity",
+        "status": "candidate"
+      },
+      "grossAmount": {
+        "multiply": [
+          "SimQuantity",
+          "SimPrice"
+        ],
+        "amountSign": "abs",
+        "status": "candidate"
+      },
+      "lineDiscount": {
+        "column": "SimLineDiscount",
+        "status": "candidate"
+      },
+      "change": {
+        "strategy": "full"
       }
     },
     "receivableDocument": {
@@ -268,5 +351,11 @@
         "strategy": "full"
       }
     }
+  },
+  "customerTypes": {
+    "pharmacyValues": [
+      "SimKindPharmacy"
+    ],
+    "status": "candidate"
   }
 }

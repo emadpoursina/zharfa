@@ -24,10 +24,11 @@ public class DataQualityCatalogTests
     private static bool HasPersian(string text) => text.Any(ch => ch is >= '\u0600' and <= '\u06FF');
 
     [Fact]
-    public void Exactly_eleven_issue_types_in_the_data_model_order_with_their_labels()
+    public void Exactly_twelve_issue_types_in_the_data_model_order_with_their_labels()
     {
         // The seven Release 1 types keep their order, labels, report lists and counts; the four
-        // Phase 8 types are appended after them (spec 010, T048).
+        // Phase 8 types are appended after them (spec 010, T048) and spec 011 appends the NULL-price
+        // sales-line type last (12 total), keeping the eleven existing types unchanged.
         var expected = new (string Id, string Label)[]
         {
             ("missing-values", "مقادیر ناقص"),
@@ -41,6 +42,7 @@ public class DataQualityCatalogTests
             ("sales-document-unknown-pharmacy", "سند فروش بدون داروخانه"),
             ("receivable-document-unknown-pharmacy", "سند دریافتنی بدون داروخانه"),
             ("receivable-cheque-unknown-pharmacy", "چک دریافتنی بدون داروخانه"),
+            ("sales-line-null-price", "ردیف فروش با قیمت خالی"),
         };
 
         var actual = DataQualityCatalog.IssueTypes.Select(type => (type.Id, type.Label)).ToArray();
@@ -70,11 +72,24 @@ public class DataQualityCatalogTests
     {
         var line = DataQualityCatalog.Find("sales-line-unknown-product")!;
         var document = DataQualityCatalog.Find("sales-document-unknown-pharmacy")!;
+        var nullPrice = DataQualityCatalog.Find("sales-line-null-price")!;
 
         Assert.Equal(["overview-sales"], line.AffectedReports);
         Assert.Equal(["overview-sales"], document.AffectedReports);
+        Assert.Equal(["overview-sales"], nullPrice.AffectedReports);
         Assert.Empty(line.NotChecked);
         Assert.Empty(document.NotChecked);
+        Assert.Empty(nullPrice.NotChecked);
+    }
+
+    [Fact]
+    public void The_null_price_type_is_recognized_with_the_price_field_label_and_a_persian_description()
+    {
+        Assert.True(DataQualityCatalog.IsIssueType(DataQualityCatalog.SalesLineNullPrice));
+        Assert.Equal("sales-line-null-price", DataQualityCatalog.SalesLineNullPrice);
+        Assert.Equal("قیمت", DataQualityCatalog.FieldLabel("price"));
+        Assert.NotNull(DataQualityCatalog.Find("sales-line-null-price"));
+        Assert.Contains("ردیف فروش", DataQualityCatalog.Find("sales-line-null-price")!.Label);
     }
 
     [Fact]

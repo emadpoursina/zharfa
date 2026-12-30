@@ -38,8 +38,8 @@
 
 ## Workflow
 
-- Work is submitted through this project's Hermes Kanban board (`zharfa`).
-- Follow the card's `## Path` and the workflow stage assigned by Hermes.
+- Development happens in Claude Code; follow the spec/plan/tasks workflow and
+  its reviews for each feature from the repository's `specs/` and docs.
 - Keep `validation_commands` in `.ainative/project.yaml` accurate; the tester
   state runs them for managed work.
 - For a `feature`, follow the spec/plan/tasks workflow and its reviews. A

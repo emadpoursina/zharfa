@@ -15,11 +15,16 @@ public class SalesSourceTotalsCalculatorTests
     private const int Year = 1404;
     private const int Month = 5;
 
-    private static SalesDocumentRecord Invoice(string key, int year = Year, int month = Month, string? pharmacy = null, decimal docDiscount = 0) =>
-        new(key, "invoice", null, pharmacy, null, new DateOnly(2025, 7, 1), year, month, 1, Cancelled: false, DocDiscount: docDiscount);
+    private static SalesDocumentRecord Invoice(string key, int year = Year, int month = Month, string? pharmacy = null,
+        decimal docDiscount = 0, decimal? tax = null) =>
+        new(key, "invoice", null, pharmacy, null, new DateOnly(2025, 7, 1), year, month, 1, Cancelled: false, DocDiscount: docDiscount, Tax: tax);
 
-    private static SalesDocumentRecord Return(string key, int year = Year, int month = Month, string? pharmacy = null, decimal docDiscount = 0) =>
-        new(key, "return", null, pharmacy, null, new DateOnly(2025, 7, 1), year, month, 1, Cancelled: false, DocDiscount: docDiscount);
+    private static SalesDocumentRecord Return(string key, int year = Year, int month = Month, string? pharmacy = null,
+        decimal docDiscount = 0, decimal? tax = null) =>
+        new(key, "return", null, pharmacy, null, new DateOnly(2025, 7, 1), year, month, 1, Cancelled: false, DocDiscount: docDiscount, Tax: tax);
+
+    private static SalesReturnLineRecord ReturnLine(string document, string key, decimal gross, decimal discount = 0, string? product = null) =>
+        new(document, key, product, 1m, gross, discount);
 
     private static SalesLineRecord Line(string document, string key, decimal gross, decimal discount = 0, decimal? vat = null, string? product = null) =>
         new(document, key, product, 1m, gross, discount, vat);
@@ -332,20 +337,179 @@ public class SalesSourceTotalsCalculatorTests
     }
 
     [Fact]
-    public void Vat_is_invoice_vat_minus_return_vat()
+    public void Vat_is_invoice_header_tax_minus_return_header_tax_and_with_tax_is_net_plus_vat()
     {
-        var documents = new List<SalesDocumentRecord> { Invoice("I1"), Return("R1") };
+        var documents = new List<SalesDocumentRecord>
+        {
+            Invoice("I1", tax: 90000m),
+            Invoice("I2", tax: 37500m),
+            Return("R1", tax: 9000m),
+        };
         var lines = new List<SalesLineRecord>
         {
-            Line("I1", "L1", 1000000m, vat: 90000m),
-            Line("I1", "L2", 500000m, vat: 37500m),
-            Line("R1", "L1", 100000m, vat: 9000m),
+            Line("I1", "L1", 1000000m),
+            Line("I2", "L1", 500000m),
+            Line("R1", "L1", 100000m),
         };
 
         var totals = SalesSourceTotalsCalculator.Compute(documents, lines, Year, Month, null, null, "line", vatMapped: true);
 
+        Assert.Equal(1400000m, totals.Net);
         Assert.Equal(127500m, totals.VatInvoice);
         Assert.Equal(9000m, totals.VatReturn);
         Assert.Equal(118500m, totals.Vat);
+        Assert.Equal(1518500m, totals.WithTax);
+    }
+
+    [Fact]
+    public void A_mapped_null_header_tax_is_zero_and_a_zero_tax_month_has_with_tax_equal_to_net()
+    {
+        var documents = new List<SalesDocumentRecord>
+        {
+            Invoice("I1", tax: null),
+            Invoice("I2", tax: 0m),
+            Return("R1", tax: null),
+        };
+        var lines = new List<SalesLineRecord>
+        {
+            Line("I1", "L1", 1000000m), Line("I2", "L1", 500000m), Line("R1", "L1", 100000m),
+        };
+
+        var totals = SalesSourceTotalsCalculator.Compute(documents, lines, Year, Month, null, null, "line", vatMapped: true);
+
+        Assert.Equal(0m, totals.VatInvoice);
+        Assert.Equal(0m, totals.VatReturn);
+        Assert.Equal(0m, totals.Vat);
+        Assert.Equal(totals.Net, totals.WithTax);
+        Assert.Equal(1400000m, totals.WithTax);
+    }
+
+    [Fact]
+    public void With_tax_may_be_negative_when_returns_and_return_tax_exceed_invoices()
+    {
+        var documents = new List<SalesDocumentRecord>
+        {
+            Invoice("I1", tax: 1000m),
+            Return("R1", tax: 5000m),
+        };
+        var lines = new List<SalesLineRecord>
+        {
+            Line("I1", "L1", 100000m),
+            Line("R1", "L1", 300000m),
+        };
+
+        var totals = SalesSourceTotalsCalculator.Compute(documents, lines, Year, Month, null, null, "line", vatMapped: true);
+
+        Assert.Equal(-200000m, totals.Net);
+        Assert.Equal(-4000m, totals.Vat);
+        Assert.Equal(-204000m, totals.WithTax);
+    }
+
+    [Fact]
+    public void A_product_filter_leaves_vat_and_with_tax_null_while_line_figures_still_compute()
+    {
+        var documents = new List<SalesDocumentRecord> { Invoice("I1", tax: 90000m), Return("R1", tax: 9000m) };
+        var lines = new List<SalesLineRecord>
+        {
+            Line("I1", "L1", 1000000m, product: "A"),
+            Line("I1", "L2", 500000m, product: "B"),
+            Line("R1", "L1", 100000m, product: "B"),
+        };
+
+        var totals = SalesSourceTotalsCalculator.Compute(documents, lines, Year, Month, null, "B", "line", vatMapped: true);
+
+        Assert.Equal(500000m, totals.Gross);
+        Assert.Equal(100000m, totals.Returns);
+        Assert.Equal(400000m, totals.Net);
+        Assert.Null(totals.VatInvoice);
+        Assert.Null(totals.VatReturn);
+        Assert.Null(totals.Vat);
+        Assert.Null(totals.WithTax);
+    }
+
+    [Fact]
+    public void A_pharmacy_filter_includes_the_selected_documents_header_tax_in_vat()
+    {
+        var documents = new List<SalesDocumentRecord>
+        {
+            Invoice("I1", pharmacy: "P1", tax: 90000m),
+            Invoice("I2", pharmacy: "P2", tax: 50000m),
+            Return("R1", pharmacy: "P1", tax: 9000m),
+        };
+        var lines = new List<SalesLineRecord>
+        {
+            Line("I1", "L1", 1000000m), Line("I2", "L1", 600000m), Line("R1", "L1", 100000m),
+        };
+
+        var totals = SalesSourceTotalsCalculator.Compute(documents, lines, Year, Month, "P1", null, "line", vatMapped: true);
+
+        Assert.Equal(90000m, totals.VatInvoice);
+        Assert.Equal(9000m, totals.VatReturn);
+        Assert.Equal(81000m, totals.Vat);
+        Assert.Equal(900000m, totals.Net);
+        Assert.Equal(981000m, totals.WithTax);
+    }
+
+    [Fact]
+    public void A_return_header_tax_counts_in_the_returns_own_document_month()
+    {
+        var documents = new List<SalesDocumentRecord>
+        {
+            Invoice("I1", month: 4, tax: 90000m),
+            Return("R1", month: 5, tax: 9000m),
+        };
+        var lines = new List<SalesLineRecord> { Line("I1", "L1", 1000000m), Line("R1", "L1", 100000m) };
+
+        var april = SalesSourceTotalsCalculator.Compute(documents, lines, Year, 4, null, null, "line", vatMapped: true);
+        var may = SalesSourceTotalsCalculator.Compute(documents, lines, Year, 5, null, null, "line", vatMapped: true);
+
+        Assert.Equal(90000m, april.VatInvoice);
+        Assert.Equal(0m, april.VatReturn);
+        Assert.Equal(90000m, april.Vat);
+        Assert.Equal(1090000m, april.WithTax);
+
+        Assert.Equal(0m, may.VatInvoice);
+        Assert.Equal(9000m, may.VatReturn);
+        Assert.Equal(-9000m, may.Vat);
+        Assert.Equal(-100000m, may.Net);
+        Assert.Equal(-109000m, may.WithTax);
+    }
+
+    [Fact]
+    public void Independent_invoice_and_return_lines_attach_to_their_own_headers_even_when_keys_collide()
+    {
+        var documents = new List<SalesDocumentRecord>
+        {
+            Invoice("D1", tax: 9000m),
+            Return("D1", tax: 900m),
+        };
+        var invoiceLines = new List<SalesLineRecord> { Line("D1", "IL1", 100000m) };
+        var returnLines = new List<SalesReturnLineRecord> { ReturnLine("D1", "RL1", 25000m) };
+
+        var totals = SalesSourceTotalsCalculator.Compute(
+            documents, invoiceLines, returnLines, Year, Month, null, null, "line", vatMapped: true);
+
+        Assert.Equal(100000m, totals.Gross);
+        Assert.Equal(25000m, totals.Returns);
+        Assert.Equal(75000m, totals.Net);
+        Assert.Equal(9000m, totals.VatInvoice);
+        Assert.Equal(900m, totals.VatReturn);
+        Assert.Equal(8100m, totals.Vat);
+        Assert.Equal(83100m, totals.WithTax);
+    }
+
+    [Fact]
+    public void Header_tax_is_null_when_header_tax_is_unmapped()
+    {
+        var documents = new List<SalesDocumentRecord> { Invoice("I1", tax: 90000m), Return("R1", tax: 9000m) };
+        var lines = new List<SalesLineRecord> { Line("I1", "L1", 1000000m), Line("R1", "L1", 100000m) };
+
+        var totals = SalesSourceTotalsCalculator.Compute(documents, lines, Year, Month, null, null, "line", vatMapped: false);
+
+        Assert.Null(totals.VatInvoice);
+        Assert.Null(totals.VatReturn);
+        Assert.Null(totals.Vat);
+        Assert.Null(totals.WithTax);
+        Assert.Equal(900000m, totals.Net);
     }
 }

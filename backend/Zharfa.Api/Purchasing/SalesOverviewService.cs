@@ -2,6 +2,7 @@ namespace Zharfa.Api.Purchasing;
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,7 +20,8 @@ public sealed record SalesOverviewTotals(
     string? Discounts,
     string? Vat,
     string? VatInvoice,
-    string? VatReturn);
+    string? VatReturn,
+    string? WithTax);
 
 /// <summary>Net sales vs the immediately preceding Jalali month; percent null when the base is zero.</summary>
 public sealed record SalesOverviewComparison(string PreviousMonth, string? PreviousNet, string? Delta, string? Percent);
@@ -44,6 +46,7 @@ public sealed record SalesOverviewUnavailable(string Figure, string Reason);
 public sealed record SalesOverviewResult(
     string? DiscountBasis,
     SalesOverviewTotals Totals,
+    string? NonPharmacyNet,
     SalesOverviewComparison? Comparison,
     IReadOnlyList<SalesOverviewTrendPoint> Trend,
     int? ActivePharmacies,
@@ -72,7 +75,7 @@ public sealed class SalesOverviewService(
     public const string UnknownName = "نامشخص";
 
     private const string TotalsSql =
-        "SELECT gross, returns, net, discounts, vat_invoice, vat_return, vat " +
+        "SELECT gross, returns, net, discounts, vat_invoice, vat_return, vat, with_tax " +
         "FROM mabna.fn_sales_totals(@year::smallint, @month::smallint, NULL::text, NULL::text, @basis::text)";
 
     private const string TrendSql =
@@ -83,11 +86,14 @@ public sealed class SalesOverviewService(
         "SELECT jalali_year, jalali_month FROM mabna.fn_first_sales_data_month()";
 
     private const string ActivePharmaciesSql =
-        "SELECT mabna.fn_active_pharmacies(@year::smallint, @month::smallint)";
+        "SELECT mabna.fn_active_pharmacies(@year::smallint, @month::smallint, @pharmacyValues::text[])";
 
     private const string TopPharmaciesSql =
         "SELECT key, name_fa, net, is_unknown " +
-        "FROM mabna.fn_top_sales_pharmacies(@year::smallint, @month::smallint, @limit::int, @basis::text)";
+        "FROM mabna.fn_top_sales_pharmacies(@year::smallint, @month::smallint, @limit::int, @basis::text, @pharmacyValues::text[])";
+
+    private const string NonPharmacyNetSql =
+        "SELECT mabna.fn_non_pharmacy_net_sales(@year::smallint, @month::smallint, @basis::text, @pharmacyValues::text[])";
 
     private const string TopProductsSql =
         "SELECT key, name_fa, net, is_unknown " +
@@ -103,13 +109,18 @@ public sealed class SalesOverviewService(
         var map = hasSucceededSync ? LoadStructurallyValidMap() : null;
         var salesMapping = map is null ? null : new SalesMapping(map, dataMode.IsProduction);
         var basis = salesMapping?.EffectiveSalesBasis(salesOptions.Value.DiscountBasis);
+        var pharmacyValues = salesMapping?.CustomerTypesValues ?? Array.Empty<string>();
+        var copyState = hasSucceededSync
+            ? await SalesCopyStateReader.ReadAsync(dataSource, cancellationToken)
+            : new SalesCopyState(CopyCurrent: false);
 
-        var reasons = SalesMetricAvailability.Evaluate(map, dataMode.IsProduction, hasSucceededSync, basis);
+        var reasons = SalesMetricAvailability.Evaluate(
+            map, dataMode.IsProduction, hasSucceededSync, basis, copyState.CopyCurrent, copyState);
         var unavailable = new List<SalesOverviewUnavailable>();
 
-        // Totals: one query when ANY figure is available — VAT has its own source dependency
-        // (salesLine.vat), so a VAT-only gap must not null the other four with no reason, and a
-        // net-only gap must not hide the still-available figures (FR-023 per-figure availability).
+        // Totals: one query when ANY figure is available — VAT depends on the two header tax
+        // items, so a VAT-only gap must not null the other four with no reason, and a net-only gap
+        // must not hide the still-available figures (FR-023 per-figure availability).
         // Each unavailable figure keeps its own null and its own reason.
         MonthTotals? totalsRow = null;
         if (ShouldRunTotalsQuery(reasons))
@@ -173,18 +184,29 @@ public sealed class SalesOverviewService(
 
         AddUnavailable(unavailable, SalesMetricAvailability.FigureTrend, trendReason);
 
-        // Active pharmacies, top pharmacies and top products.
+        // Active pharmacies, top pharmacies, non-pharmacy net sales and top products. The
+        // customer-type rule filters active/top pharmacies and the non-pharmacy line server-side
+        // with the map's pharmacyValues; company totals and top products keep every kind.
         var activePharmacies = Reason(reasons, SalesMetricAvailability.FigureActivePharmacies) is null
-            ? await ReadActivePharmaciesAsync(month, cancellationToken)
+            ? await ReadActivePharmaciesAsync(month, pharmacyValues, cancellationToken)
             : (int?)null;
         AddUnavailable(unavailable, SalesMetricAvailability.FigureActivePharmacies,
             Reason(reasons, SalesMetricAvailability.FigureActivePharmacies));
 
         var topPharmacies = Reason(reasons, SalesMetricAvailability.FigureTopPharmacies) is null
-            ? await ReadTopAsync(TopPharmaciesSql, month, basis ?? SalesDiscountBasis.Line, cancellationToken)
+            ? await ReadTopAsync(TopPharmaciesSql, month, basis ?? SalesDiscountBasis.Line, cancellationToken, pharmacyValues)
             : null;
         AddUnavailable(unavailable, SalesMetricAvailability.FigureTopPharmacies,
             Reason(reasons, SalesMetricAvailability.FigureTopPharmacies));
+
+        var nonPharmacyNetReason = Reason(reasons, SalesMetricAvailability.FigureNonPharmacyNet);
+        string? nonPharmacyNet = null;
+        if (nonPharmacyNetReason is null)
+        {
+            nonPharmacyNet = ComparisonMath.Amount(await ReadNonPharmacyNetAsync(
+                month, basis ?? SalesDiscountBasis.Line, pharmacyValues, cancellationToken));
+        }
+        AddUnavailable(unavailable, SalesMetricAvailability.FigureNonPharmacyNet, nonPharmacyNetReason);
 
         var topProducts = Reason(reasons, SalesMetricAvailability.FigureTopProducts) is null
             ? await ReadTopAsync(TopProductsSql, month, basis ?? SalesDiscountBasis.Line, cancellationToken)
@@ -195,6 +217,7 @@ public sealed class SalesOverviewService(
         return new SalesOverviewResult(
             DiscountBasis: basis,
             Totals: totals,
+            NonPharmacyNet: nonPharmacyNet,
             Comparison: comparison,
             Trend: trend,
             ActivePharmacies: activePharmacies,
@@ -222,7 +245,7 @@ public sealed class SalesOverviewService(
         figures.Select(figure => reasons.TryGetValue(figure, out var reason) ? reason : null)
             .FirstOrDefault(reason => reason is not null);
 
-    /// <summary>The five totals figures and their per-figure reasons (internal for the assembly tests).</summary>
+    /// <summary>The six totals figures and their per-figure reasons (internal for the assembly tests).</summary>
     internal static readonly string[] TotalsFigures =
     [
         SalesMetricAvailability.FigureNet,
@@ -230,6 +253,7 @@ public sealed class SalesOverviewService(
         SalesMetricAvailability.FigureReturns,
         SalesMetricAvailability.FigureDiscounts,
         SalesMetricAvailability.FigureVat,
+        SalesMetricAvailability.FigureWithTax,
     ];
 
     /// <summary>
@@ -255,7 +279,8 @@ public sealed class SalesOverviewService(
             Discounts: Money(reasons, SalesMetricAvailability.FigureDiscounts, row?.Discounts),
             Vat: Money(reasons, SalesMetricAvailability.FigureVat, row?.Vat),
             VatInvoice: Money(reasons, SalesMetricAvailability.FigureVat, row?.VatInvoice),
-            VatReturn: Money(reasons, SalesMetricAvailability.FigureVat, row?.VatReturn));
+            VatReturn: Money(reasons, SalesMetricAvailability.FigureVat, row?.VatReturn),
+            WithTax: Money(reasons, SalesMetricAvailability.FigureWithTax, row?.WithTax));
 
         var unavailable = new List<SalesOverviewUnavailable>();
         AddUnavailable(unavailable, SalesMetricAvailability.FigureNet, Reason(reasons, SalesMetricAvailability.FigureNet));
@@ -263,6 +288,7 @@ public sealed class SalesOverviewService(
         AddUnavailable(unavailable, SalesMetricAvailability.FigureReturns, Reason(reasons, SalesMetricAvailability.FigureReturns));
         AddUnavailable(unavailable, SalesMetricAvailability.FigureDiscounts, Reason(reasons, SalesMetricAvailability.FigureDiscounts));
         AddUnavailable(unavailable, SalesMetricAvailability.FigureVat, Reason(reasons, SalesMetricAvailability.FigureVat));
+        AddUnavailable(unavailable, SalesMetricAvailability.FigureWithTax, Reason(reasons, SalesMetricAvailability.FigureWithTax));
         return (totals, unavailable);
     }
 
@@ -295,10 +321,14 @@ public sealed class SalesOverviewService(
             Returns: reader.GetDecimal(1),
             Net: reader.GetDecimal(2),
             Discounts: reader.GetDecimal(3),
-            VatInvoice: reader.GetDecimal(4),
-            VatReturn: reader.GetDecimal(5),
-            Vat: reader.GetDecimal(6));
+            VatInvoice: ReadNullableDecimal(reader, 4),
+            VatReturn: ReadNullableDecimal(reader, 5),
+            Vat: ReadNullableDecimal(reader, 6),
+            WithTax: ReadNullableDecimal(reader, 7));
     }
+
+    private static decimal? ReadNullableDecimal(NpgsqlDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? null : reader.GetDecimal(ordinal);
 
     private async Task<Dictionary<JalaliMonth, TrendRow>> ReadTrendAsync(JalaliMonth month, string basis, CancellationToken cancellationToken)
     {
@@ -332,23 +362,44 @@ public sealed class SalesOverviewService(
         return new JalaliMonth(reader.GetInt16(0), reader.GetInt16(1));
     }
 
-    private async Task<int> ReadActivePharmaciesAsync(JalaliMonth month, CancellationToken cancellationToken)
+    private async Task<int> ReadActivePharmaciesAsync(
+        JalaliMonth month, IReadOnlyList<string> pharmacyValues, CancellationToken cancellationToken)
     {
         await using var cmd = dataSource.CreateCommand(ActivePharmaciesSql);
         cmd.Parameters.AddWithValue("year", month.Year);
         cmd.Parameters.AddWithValue("month", month.Month);
+        cmd.Parameters.AddWithValue("pharmacyValues", pharmacyValues.ToArray());
         var value = await cmd.ExecuteScalarAsync(cancellationToken);
         return Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    private async Task<decimal> ReadNonPharmacyNetAsync(
+        JalaliMonth month, string basis, IReadOnlyList<string> pharmacyValues, CancellationToken cancellationToken)
+    {
+        await using var cmd = dataSource.CreateCommand(NonPharmacyNetSql);
+        cmd.Parameters.AddWithValue("year", month.Year);
+        cmd.Parameters.AddWithValue("month", month.Month);
+        cmd.Parameters.AddWithValue("basis", basis);
+        cmd.Parameters.AddWithValue("pharmacyValues", pharmacyValues.ToArray());
+        var value = await cmd.ExecuteScalarAsync(cancellationToken);
+        return value is null or DBNull
+            ? 0m
+            : Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+    }
+
     private async Task<IReadOnlyList<SalesOverviewRankedItem>> ReadTopAsync(
-        string sql, JalaliMonth month, string basis, CancellationToken cancellationToken)
+        string sql, JalaliMonth month, string basis, CancellationToken cancellationToken,
+        IReadOnlyList<string>? pharmacyValues = null)
     {
         await using var cmd = dataSource.CreateCommand(sql);
         cmd.Parameters.AddWithValue("year", month.Year);
         cmd.Parameters.AddWithValue("month", month.Month);
         cmd.Parameters.AddWithValue("limit", TopLimit);
         cmd.Parameters.AddWithValue("basis", basis);
+        if (pharmacyValues is not null)
+        {
+            cmd.Parameters.AddWithValue("pharmacyValues", pharmacyValues.ToArray());
+        }
 
         var items = new List<SalesOverviewRankedItem>();
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
@@ -374,9 +425,10 @@ public sealed class SalesOverviewService(
         decimal Returns,
         decimal Net,
         decimal Discounts,
-        decimal VatInvoice,
-        decimal VatReturn,
-        decimal Vat);
+        decimal? VatInvoice,
+        decimal? VatReturn,
+        decimal? Vat,
+        decimal? WithTax);
 
     private sealed record TrendRow(decimal? Net, bool HasData);
 }

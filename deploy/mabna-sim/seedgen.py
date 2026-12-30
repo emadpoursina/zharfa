@@ -59,51 +59,84 @@ SALES_EXAMPLE = {
     "simreceivablecheque": "cheque",
 }
 
-# Pharmacies 1..4 exist in the master; key 901 exists in no master (unknown bucket).
+# Pharmacies 1..5 exist in the master; key 901 exists in no master (unknown bucket).
 # Arabic yeh U+064A / keheh variants sit next to the Persian spellings (data-model ingestion rule).
+# SimPharmacyType carries the three made-up customer kinds; row 5 has a NULL type (unknown) and
+# rows 2/3 (other/staff) carry sales large enough to enter the top 5 if the rule were missing.
 SALES_PHARMACIES = [
-    (1, "داروخانه نمونه ياس"),            # Arabic yeh
-    (2, "داروخانه نمونه یاس"),            # Persian yeh, same name after normalization
-    (3, "داروخانه شبانه روزي كوثر"),      # Arabic yeh + Arabic kaf
-    (4, "داروخانه شبانه‌روزی کوه"),        # Persian keheh + ZWNJ
+    (1, "داروخانه نمونه ياس", "SimKindPharmacy", 1001),            # Arabic yeh
+    (2, "داروخانه نمونه یاس", "SimKindOther", 1002),               # Persian yeh, same name after normalization
+    (3, "داروخانه شبانه روزي كوثر", "SimKindStaff", 1003),         # Arabic yeh + Arabic kaf
+    (4, "داروخانه شبانه‌روزی کوه", "SimKindPharmacy", 1004),        # Persian keheh + ZWNJ
+    (5, "داروخانه بدون نوع نمونه", None, 1005),                    # NULL type: unknown
 ]
 SALES_REPRESENTATIVES = [
-    (1, "ويژه نمونه"),                     # Arabic yeh
-    (2, "ویژه نمونه"),                     # Persian yeh
-    (3, "نماینده كاشف"),                   # Arabic kaf
+    (1, "ويژه نمونه", 2001),                     # Arabic yeh
+    (2, "ویژه نمونه", 2002),                     # Persian yeh
+    (3, "نماینده كاشف", 2003),                   # Arabic kaf
 ]
 
-# (doc id, kind 21 invoice / 22 return, doc number, pharmacy id or None, rep id, jalali date,
-#  document discount). Dated for the month edges: 1403/12/30 and 1404/01/01; month 1404/03 is the
-# empty month (no documents at all); the return of invoice 11 is dated a month later than it.
-# Doc 17 has no pharmacy (data quality: sales-document-unknown-pharmacy); rule "none" maps no
-# cancelled column, so a "cancelled" sales document is a deleted one (the Flow 5 script deletes it).
+# (doc id, kind 21 invoice, business key year/no/serial, pharmacy id or None, rep id, jalali date,
+#  document discount, header tax). Dated for the month edges: 1403/12/30 and 1404/01/01; month
+# 1404/03 is the empty month (no documents at all). Doc 17 has no pharmacy (data quality:
+# sales-document-unknown-pharmacy); rule "none" maps no cancelled column, so a "cancelled" sales
+# document is a deleted one (the Flow 5 script deletes it). Doc 12's business key 1404/1002/1 is
+# also carried by a sales-return header in the shared SimInvDoc table (the collision case).
 SALES_DOCS = [
-    (11, 21, 1001, 1, 1, (1403, 12, 30), 0),
-    (12, 21, 1002, 2, 1, (1404, 1, 1), 500000),
-    (13, 21, 1003, 3, 2, (1404, 1, 15), 0),
-    (14, 22, 1004, 1, 1, (1404, 2, 10), 0),     # return, dated a month after invoice 11
-    (15, 22, 1005, 4, 3, (1404, 1, 20), 200000),  # return in its own later month, with doc discount
-    (16, 21, 1006, 2, 2, (1404, 4, 5), 0),
-    (17, 21, 1007, None, 1, (1404, 4, 6), 0),   # no pharmacy: unknown bucket + data quality
-    (18, 21, 1008, 901, 2, (1404, 4, 7), 0),    # pharmacy key missing from the master
+    (11, 21, (1403, 1001, 1), 1, 1, (1403, 12, 30), 0, 90000),
+    (12, 21, (1404, 1002, 1), 2, 1, (1404, 1, 1), 500000, 123000),
+    (13, 21, (1404, 1003, 1), 3, 2, (1404, 1, 15), 0, 30000),
+    (16, 21, (1404, 1006, 1), 2, 2, (1404, 4, 5), 0, 36000),
+    (17, 21, (1404, 1007, 1), None, 1, (1404, 4, 6), 0, 54000),   # no pharmacy: unknown bucket + data quality
+    (18, 21, (1404, 1008, 2), 901, 2, (1404, 4, 7), 0, 72000),    # pharmacy key missing from the master
+    (19, 21, (1404, 1013, 1), 5, 2, (1404, 1, 18), 0, 0),         # NULL-type master row
+]
+
+# Sales-return headers live in the shared inventory document table (dbo.SimInvDoc, opcode 23)
+# beside the untouched Release 1 purchase invoices. (doc id, business key year/no/serial, pharmacy,
+# jalali date, document number, tax, document discount, return kind, original-invoice reference).
+# Final return numbers are numerically convertible in SQL Server (the map filters the nvarchar
+# number column with a numeric Ne 0 finality filter); 7005/7006 are not final (number 0 / blank).
+# Doc 7004 collides with invoice 12's business key 1404/1002/1; 7003 has an unusual return type;
+# 7002 has no original-invoice link.
+SALES_RETURN_DOCS = [
+    (7004, (1404, 1002, 1), 1, (1404, 2, 10), "1004", 36000, 0, "normal", 1002),
+    (7002, (1404, 1005, 2), 4, (1404, 1, 20), "1005", 15000, 200000, "normal", 1003),
+    (7003, (1404, 1009, 1), 3, (1404, 1, 22), "1006", 10000, 0, "SimReturnKindUnusual", 1003),
+    (7001, (1404, 1010, 3), 2, (1404, 1, 25), "1007", 5000, 0, "normal", None),
+    (7005, (1404, 1011, 1), 1, (1404, 1, 26), "0", 0, 0, "normal", 1001),
+    (7006, (1404, 1012, 1), 2, (1404, 1, 27), "", 0, 0, "normal", None),
 ]
 
 # (line id, doc id, product id or None, qty, gross, line discount, vat). Line 304 has no product
-# (data quality: sales-line-unknown-product); doc 14 (the return) has document discount 0 while
-# doc 12/15 exercise lineAndDocument allocation.
+# (data quality: sales-line-unknown-product); 312 has a NULL amount with a non-null quantity
+# (NULL-price line); 313 has a NULL quantity with a valid amount. Return lines are seeded in the
+# shared inventory-line table (SALES_RETURN_LINES) and no longer here.
 SALES_LINES = [
     (301, 11, 501, 10, 12000000, 500000, 90000),
     (302, 11, 502, 2, 8000000, 0, 60000),
     (303, 12, 501, 5, 6000000, 100000, 45000),
     (304, 12, None, 1, 1000000, 0, 7500),          # no product: unknown bucket + data quality
     (305, 13, 503, 20, 4000000, 200000, 30000),
-    (306, 14, 501, 3, 3600000, 60000, 27000),      # return line
-    (307, 15, 502, 1, 2000000, 0, 15000),          # return line with document discount
-    (308, 15, 503, 2, 3000000, 100000, 22500),
     (309, 16, 501, 4, 4800000, 0, 36000),
     (310, 17, 502, 6, 7200000, 120000, 54000),
     (311, 18, 503, 8, 9600000, 0, 72000),
+    (312, 12, 501, 4, None, 0, 0),                 # NULL price: quantity present, amount NULL
+    (313, 13, 503, None, 750000, 0, 0),            # NULL quantity, valid amount
+    (314, 19, 502, 3, 3000000, 0, 0),              # NULL-type customer's sales
+]
+
+# Return lines in the shared inventory-line table (dbo.SimInvDocItem): (item id, sales line id,
+# business document key year/no/serial, product id, quantity, verified price, placeholder price,
+# line discount). Return line amount = quantity x verified price; the placeholder price is never
+# mapped. The placeholder price is deliberately wrong. Line 201 belongs to the colliding return.
+SALES_RETURN_LINES = [
+    (201, 801, (1404, 1002, 1), 501, 3, 1200000, 999999, 60000),   # collision return line
+    (202, 802, (1404, 1005, 2), 502, 1, 2000000, 1, 0),            # return with document discount
+    (203, 803, (1404, 1005, 2), 503, 2, 1500000, 1, 100000),       # line discount
+    (204, 804, (1404, 1009, 1), 501, 1, 500000, 1, 0),             # unusual return type
+    (205, 805, (1404, 1010, 3), 502, 2, 300000, 1, 0),             # no original-invoice link
+    (206, 806, (1404, 1011, 1), 503, 1, 400000, 1, 0),             # not-final return line
 ]
 
 # (doc id, number, pharmacy id or None, jalali date, amount, cancelled).
@@ -774,53 +807,87 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
                 key = find("simpharmacyid", "pharmacyid")
                 name = find("pharmacyname", "name")
                 code = find("pharmacycode", "code", required=False)
+                ctype = find("simpharmacytype", required=False)
+                page = find("simpharmacypage", required=False)
                 parts = []
-                for pid, label in SALES_PHARMACIES:
+                for pid, label, kind_value, page_value in SALES_PHARMACIES:
                     part = {key.name: pid, name.name: label}
                     if code is not None:
                         part[code.name] = "P%04d" % pid
+                    if ctype is not None:
+                        part[ctype.name] = kind_value
+                    if page is not None:
+                        part[page.name] = page_value
                     parts.append(part)
                 add(parts)
                 return True
             if kind == "representative":
                 key = find("simrepid", "repid")
                 name = find("repname", "name")
-                add([{key.name: rid, name.name: label} for rid, label in SALES_REPRESENTATIVES])
+                page = find("simreppage", required=False)
+                parts = []
+                for rid, label, page_value in SALES_REPRESENTATIVES:
+                    part = {key.name: rid, name.name: label}
+                    if page is not None:
+                        part[page.name] = page_value
+                    parts.append(part)
+                add(parts)
                 return True
             if kind == "salesdoc":
                 key = find("simdocid", "docid")
                 kindc = find("dockind", "kind")
                 number = find("docno", "number")
+                year = find("simdocyear", required=False)
+                serial = find("simdocserial", required=False)
                 pharmacy = find("pharmacyid")
                 rep = find("simrepid", "repid", required=False)
                 date = find("docdate", "date")
                 discount = find("docdisc", "disc", required=False)
+                tax = find("simtax", required=False)
+                doc_keys = {did: key_tuple for did, _, key_tuple, _, _, _, _, _ in SALES_DOCS}
                 parts = []
-                for did, k, no, pid, rid, jd, disc in SALES_DOCS:
-                    part = {key.name: did, kindc.name: k, number.name: no, date.name: dval(date, jd)}
+                for did, k, key_tuple, pid, rid, jd, disc, tax_value in SALES_DOCS:
+                    part = {key.name: did, kindc.name: k, number.name: key_tuple[1], date.name: dval(date, jd)}
                     part[pharmacy.name] = pid          # None = no pharmacy (unknown bucket)
                     if rep is not None:
                         part[rep.name] = rid
+                    if year is not None:
+                        part[year.name] = key_tuple[0]
+                    if serial is not None:
+                        part[serial.name] = key_tuple[2]
                     if discount is not None:
                         part[discount.name] = disc
+                    if tax is not None:
+                        part[tax.name] = tax_value
                     parts.append(part)
                 add(parts)
                 return True
             if kind == "salesline":
                 key = find("simitemid", "itemid")
                 doc = find("docid")
+                year = find("simdocyear", required=False)
+                doc_no = find("simdocno", required=False)
+                serial = find("simdocserial", required=False)
                 product = find("productid", "simproductid")
                 qty = find("qty", required=False)
                 gross = find("lineamount", "amount")
                 discount = find("simdisc", "disc", required=False)
                 vat = find("simvat", "vat", required=False)
+                doc_keys = {did: key_tuple for did, _, key_tuple, _, _, _, _, _ in SALES_DOCS}
                 parts = []
                 for lid, did, prd, q, g, disc_, vat_ in SALES_LINES:
                     part = {key.name: lid, doc.name: did}
+                    each_key = doc_keys[did]
+                    if year is not None:
+                        part[year.name] = each_key[0]
+                    if doc_no is not None:
+                        part[doc_no.name] = each_key[1]
+                    if serial is not None:
+                        part[serial.name] = each_key[2]
                     part[product.name] = prd            # None = no product (unknown bucket)
                     if qty is not None:
                         part[qty.name] = q
-                    part[gross.name] = g
+                    part[gross.name] = g                # None = NULL-price line
                     if discount is not None:
                         part[discount.name] = disc_
                     if vat is not None:
@@ -960,6 +1027,41 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
                     if cancel is not None:
                         part[cancel.name] = cancelled
                     parts.append(part)
+                # Shared inventory header: sales-return rows sit beside purchase invoices (op 23).
+                if kind == "invoice":
+                    pharmacy = find("simpharmacyid", required=False)
+                    tax = find("simtax", required=False)
+                    doc_disc = find("simdocdisc", required=False)
+                    year = find("simdocyear", required=False)
+                    doc_no = find("simdocno", required=False)
+                    serial = find("simdocserial", required=False)
+                    return_kind = find("simreturnkind", required=False)
+                    original_ref = find("simoriginaldocref", required=False)
+                    for did, key_tuple, pid, jd, doc_number, tax_value, disc, ret_kind, orig_ref in SALES_RETURN_DOCS:
+                        part = {kc.name: did, date.name: dval(date, jd), vcol: None}
+                        if number is not None:
+                            part[number.name] = doc_number
+                        if opcode is not None:
+                            part[opcode.name] = 23
+                        if cancel is not None:
+                            part[cancel.name] = 0
+                        if pharmacy is not None:
+                            part[pharmacy.name] = pid
+                        if tax is not None:
+                            part[tax.name] = tax_value
+                        if doc_disc is not None:
+                            part[doc_disc.name] = disc
+                        if year is not None:
+                            part[year.name] = key_tuple[0]
+                        if doc_no is not None:
+                            part[doc_no.name] = key_tuple[1]
+                        if serial is not None:
+                            part[serial.name] = key_tuple[2]
+                        if return_kind is not None:
+                            part[return_kind.name] = ret_kind
+                        if original_ref is not None:
+                            part[original_ref.name] = orig_ref
+                        parts.append(part)
                 add(parts)
                 return True
             # line
@@ -969,9 +1071,12 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
             gross = find("lineamount", "amount")
             discount = find("disc", required=False)
             vat = find("vat", required=False)
+            page = find("simlinepage", required=False)
             parts = []
             for lid, did, prd, q, g, disc_, vat_ in PURCHASE_LINES:
                 part = {kc.name: lid, doc.name: did, product.name: prd, gross.name: g}
+                if page is not None:
+                    part[page.name] = len(parts) + 1
                 if qty is not None:
                     part[qty.name] = q
                 if discount is not None:
@@ -979,6 +1084,44 @@ def run(capture, cfg, out_dir, db, selection=None, row_counts=None, lookups=None
                 if vat is not None:
                     part[vat.name] = vat_
                 parts.append(part)
+            # Shared inventory-line table: sales-return lines sit beside purchase lines with the
+            # made-up Sim* sales-side columns. Purchase columns stay exactly as mapped above.
+            if t[1].lower() == "siminvdocitem":
+                line_id = find("simlineid", required=False)
+                line_product = find("simproductid", required=False)
+                line_disc = find("simlinediscount", required=False)
+                price = find("simprice", required=False)
+                placeholder = find("simplaceholderprice", required=False)
+                year = find("simdocyear", required=False)
+                doc_no = find("simdocno", required=False)
+                serial = find("simdocserial", required=False)
+                return_doc_ids = {key_tuple: did for did, key_tuple, *_ in SALES_RETURN_DOCS}
+                for item_id, sales_line_id, key_tuple, prd, q, verified_price, placeholder_price, disc_ in SALES_RETURN_LINES:
+                    # The shared header link points at the return's own header row (a non-null
+                    # DocID that resolves to no synced purchase document); never NULL, which the
+                    # unchanged purchaseLine sync maps and rejects as document-key-missing.
+                    part = {kc.name: item_id, doc.name: return_doc_ids[key_tuple], product.name: None}
+                    if page is not None:
+                        part[page.name] = len(parts) + 1
+                    if qty is not None:
+                        part[qty.name] = q
+                    if line_id is not None:
+                        part[line_id.name] = sales_line_id
+                    if line_product is not None:
+                        part[line_product.name] = prd
+                    if line_disc is not None:
+                        part[line_disc.name] = disc_
+                    if price is not None:
+                        part[price.name] = verified_price
+                    if placeholder is not None:
+                        part[placeholder.name] = placeholder_price
+                    if year is not None:
+                        part[year.name] = key_tuple[0]
+                    if doc_no is not None:
+                        part[doc_no.name] = key_tuple[1]
+                    if serial is not None:
+                        part[serial.name] = key_tuple[2]
+                    parts.append(part)
             add(parts)
             return True
         except KeyError:

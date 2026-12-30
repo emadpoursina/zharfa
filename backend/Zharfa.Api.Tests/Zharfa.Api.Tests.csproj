@@ -52,6 +52,9 @@
     <None Include="../../db/migrations/0013_sales_kpis.sql" Link="migrations/0013_sales_kpis.sql">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="../../db/migrations/0015_sales_returns_and_tax.sql" Link="migrations/0015_sales_returns_and_tax.sql">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="../Zharfa.Api/Mabna/Sync/SyncRunner.cs" Link="sources/SyncRunner.cs">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
@@ -59,6 +62,9 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Include="../Zharfa.Api/Purchasing/SalesReconciliation.cs" Link="sources/SalesReconciliation.cs">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../Zharfa.Api/Purchasing/SalesOverviewService.cs" Link="sources/SalesOverviewService.cs">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Include="../Zharfa.Api/Purchasing/PurchasingOverviewService.cs" Link="sources/PurchasingOverviewService.cs">
@@ -80,6 +86,42 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Include="../../frontend/src/pages/OverviewPurchasing.tsx" Link="sources/OverviewPurchasing.tsx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../frontend/src/pages/DataQuality.tsx" Link="sources/DataQuality.tsx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../.ainative/project.yaml" Link="manifest/project.yaml">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../specs/011-sales-returns-and-tax/quickstart.md" Link="specs/quickstart.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../README.md" Link="readme/root-README.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../docs/metrics/sales.md" Link="docs/metrics-sales.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../specs/011-sales-returns-and-tax/data-model.md" Link="docs/data-model.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../specs/011-sales-returns-and-tax/research.md" Link="docs/research.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../specs/011-sales-returns-and-tax/contracts/api.md" Link="docs/contracts-api.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../specs/011-sales-returns-and-tax/contracts/cli-and-config.md" Link="docs/contracts-cli-and-config.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../specs/011-sales-returns-and-tax/plan.md" Link="docs/plan.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../CHANGELOG.md" Link="docs/changelog.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="../../deploy/mabna-sim/README.md" Link="docs/mabna-sim-README.md">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
