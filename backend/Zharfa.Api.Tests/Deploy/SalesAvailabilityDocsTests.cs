@@ -55,6 +55,23 @@ public class SalesAvailabilityDocsTests
     }
 
     [Fact]
+    public void Company_totals_list_keeps_every_customer_kind_and_excludes_the_non_pharmacy_line()
+    {
+        Assert.Contains(
+            "**Company totals** (net, gross, returns, discounts, VAT, with-tax total, comparison, trend and top products) include every customer kind, including unknown blank/NULL types and missing-master keys.",
+            SalesMd,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "top products and the non-pharmacy line) include every customer kind",
+            SalesMd,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Blank/NULL type values and keys missing from the master are unknown and excluded from this line",
+            SalesMd,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Data_model_states_signatures_column_and_per_figure_map_first_availability()
     {
         Assert.Contains("signatures", DataModel);

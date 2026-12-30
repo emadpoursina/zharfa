@@ -137,8 +137,8 @@ Blank/NULL type values and keys missing from the master are unknown and excluded
 company totals). It is computed server-side and available only when net sales, the customer-type mapping and both
 header pharmacy links are usable.
 
-**Company totals** (net, gross, returns, discounts, VAT, with-tax total, comparison, trend, top products and the
-non-pharmacy line) include every customer kind, including unknown blank/NULL types and missing-master keys.
+**Company totals** (net, gross, returns, discounts, VAT, with-tax total, comparison, trend and top products)
+include every customer kind, including unknown blank/NULL types and missing-master keys.
 Return lines have no representative and do not require a linked original invoice; unusual return types count
 like any other final return.
 

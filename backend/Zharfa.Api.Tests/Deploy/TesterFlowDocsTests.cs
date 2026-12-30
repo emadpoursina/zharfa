@@ -147,9 +147,16 @@ public class TesterFlowDocsTests
         var all = Normalize(Quickstart);
 
         Assert.Contains("NULL-price return line is rejected and not imported as zero", text, StringComparison.Ordinal);
-        Assert.Contains("sim_q \"UPDATE dbo.SimInvDocItem SET SimPrice = NULL WHERE SimLineId = 201\"", text, StringComparison.Ordinal);
+        Assert.Contains("sim_q \"SELECT SimLineId, SimPrice FROM dbo.SimInvDocItem WHERE SimLineId = 801\"", text, StringComparison.Ordinal);
         Assert.Contains("saved SimPrice=$orig", text, StringComparison.Ordinal);
-        Assert.Contains("sim_q \"UPDATE dbo.SimInvDocItem SET SimPrice = $orig WHERE SimLineId = 201\"", text, StringComparison.Ordinal);
+        Assert.Contains("UPDATE dbo.SimInvDocItem SET SimPrice = NULL WHERE SimLineId = 801; SELECT @@ROWCOUNT", text, StringComparison.Ordinal);
+        Assert.Contains("[ \"$null_changed\" = \"1\" ]", text, StringComparison.Ordinal);
+        Assert.Contains("UPDATE dbo.SimInvDocItem SET SimPrice = $orig WHERE SimLineId = 801; SELECT @@ROWCOUNT", text, StringComparison.Ordinal);
+        Assert.Contains("[ \"$restore_changed\" = \"1\" ]", text, StringComparison.Ordinal);
+        Assert.Contains("changed exactly 1 row", text, StringComparison.Ordinal);
+        Assert.Contains("source_key='801'", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SimLineId = 201", flow5, StringComparison.Ordinal);
+        Assert.DoesNotContain("source_key='201'", flow5, StringComparison.Ordinal);
         Assert.Contains("default Sync__MaxRejectedRows=0", text, StringComparison.Ordinal);
         Assert.Contains("the run fails and keeps the previous copy", text, StringComparison.Ordinal);
         Assert.Contains("Sync__MaxRejectedRows=1 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d api", text, StringComparison.Ordinal);
@@ -166,6 +173,76 @@ public class TesterFlowDocsTests
             all,
             StringComparison.Ordinal);
         Assert.DoesNotContain("and a NULL-amount return line rejects `amount-invalid`", all, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Flow5_fingerprint_snapshots_include_both_header_tables()
+    {
+        var flow5 = Flow(Quickstart, "5");
+        var fingerprintLines = flow5.Split('\n')
+            .Where(line => line.Contains("fn_sync_fingerprint()", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(2, fingerprintLines.Count);
+        foreach (var line in fingerprintLines)
+        {
+            Assert.Contains("'sales_invoice','sales_return','sales_line','sales_return_line'", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("'sales_document'", line, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Helpers_read_SIM_DB_from_deploy_env_without_printing_it_and_sqlcmd_calls_target_it()
+    {
+        var simDbLines = Quickstart.Split('\n')
+            .Where(line => line.Contains("SIM_DB=$(", StringComparison.Ordinal))
+            .ToList();
+        Assert.Single(simDbLines);
+        Assert.Contains("deploy/.env", simDbLines[0], StringComparison.Ordinal);
+        Assert.Contains("ConnectionStrings__Mabna", simDbLines[0], StringComparison.Ordinal);
+        Assert.Contains("Database=", simDbLines[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("echo", simDbLines[0], StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("cat ", simDbLines[0], StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("-d master", Quickstart, StringComparison.Ordinal);
+
+        var simQStart = Quickstart.IndexOf("sim_q() {", StringComparison.Ordinal);
+        Assert.True(simQStart >= 0, "sim_q helper is missing");
+        var simQEnd = Quickstart.IndexOf("}", simQStart, StringComparison.Ordinal);
+        var simQ = Quickstart[simQStart..simQEnd];
+        Assert.Contains("-d \"$SIM_DB\"", simQ, StringComparison.Ordinal);
+
+        var lines = Quickstart.Split('\n');
+        var sqlcmdBlocks = 0;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (!lines[i].Contains("sqlcmd", StringComparison.Ordinal)) continue;
+            sqlcmdBlocks++;
+            var block = string.Join(" ", lines.Skip(i).Take(3));
+            Assert.Contains("-d \"$SIM_DB\"", block, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(4, sqlcmdBlocks);
+        Assert.Equal(4, Count(Quickstart, "-d \"$SIM_DB\""));
+    }
+
+    [Fact]
+    public void Flow10_compares_the_branch_against_origin_master()
+    {
+        var flow10 = Flow(Quickstart, "10");
+        var text = Normalize(flow10);
+
+        Assert.Contains("git diff origin/master...HEAD -- zharfa-prd.phases.md", text, StringComparison.Ordinal);
+        Assert.Contains(
+            "git diff --stat origin/master...HEAD -- specs/010-real-sales-data/spec.md specs/010-real-sales-data/plan.md specs/010-real-sales-data/tasks.md",
+            text,
+            StringComparison.Ordinal);
+
+        var gitDiffLines = flow10.Split('\n')
+            .Where(line => line.Contains("git diff", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(2, gitDiffLines.Count);
+        Assert.All(gitDiffLines, line => Assert.Contains("origin/master...HEAD", line, StringComparison.Ordinal));
+        Assert.DoesNotContain("git diff -- zharfa-prd.phases.md", Quickstart, StringComparison.Ordinal);
+        Assert.DoesNotContain("git diff --stat -- specs/010-real-sales-data", Quickstart, StringComparison.Ordinal);
     }
 
     [Fact]

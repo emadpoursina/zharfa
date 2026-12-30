@@ -62,8 +62,10 @@ login admin admin123; login manager manager123
 A="-b /tmp/z_admin"; M="-b /tmp/z_manager"
 psql_q() { docker compose -f deploy/docker-compose.yml exec -T db \
   psql -U zharfa -d zharfa -At -c "$1"; }
+SIM_DB=$(sed -n '/^[[:space:]]*ConnectionStrings__Mabna=/{s/.*Database=\([^;"]*\).*/\1/p;}' deploy/.env | head -n 1 | tr -d '\r')
+[ -n "$SIM_DB" ] || { echo "Database= not found in ConnectionStrings__Mabna in deploy/.env" >&2; exit 1; }
 sim_q() { docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools \
-  run --rm -T sqlcmd -S mabna-sim -U sa -C -Q "$1"; }
+  run --rm -T sqlcmd -S mabna-sim -U sa -C -d "$SIM_DB" -Q "$1"; }
 sync_now() {
   job=$(curl -s -X POST $A localhost:8080/api/admin/sync/run | jq -r '.job.id')
   for i in $(seq 1 60); do
@@ -303,40 +305,51 @@ simulator inventory-line table, sync, observe the strict reject, then restore th
 and resync so the baseline returns:
 
 ```bash
-psql_q "select table_name,row_count,content_hash from mabna.fn_sync_fingerprint() where table_name in ('sales_document','sales_line','sales_return_line') order by 1" > /tmp/fp_seed_baseline
-sim_q "SELECT SimLineId, SimPrice FROM dbo.SimInvDocItem WHERE SimLineId = 201"
+psql_q "select table_name,row_count,content_hash from mabna.fn_sync_fingerprint() where table_name in ('sales_invoice','sales_return','sales_line','sales_return_line') order by 1" > /tmp/fp_seed_baseline
+sim_q "SELECT SimLineId, SimPrice FROM dbo.SimInvDocItem WHERE SimLineId = 801"
 orig=$(docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools run --rm -T sqlcmd \
-  -S mabna-sim -U sa -C -h -1 -W -Q "SET NOCOUNT ON; SELECT CONVERT(varchar(40), SimPrice) FROM dbo.SimInvDocItem WHERE SimLineId = 201" \
+  -S mabna-sim -U sa -C -d "$SIM_DB" -h -1 -W -Q "SET NOCOUNT ON; SELECT CONVERT(varchar(40), SimPrice) FROM dbo.SimInvDocItem WHERE SimLineId = 801" \
   | tr -d '\r' | sed '/^[[:space:]]*$/d' | tail -n 1)
 echo "saved SimPrice=$orig"
-sim_q "UPDATE dbo.SimInvDocItem SET SimPrice = NULL WHERE SimLineId = 201"
+null_changed=$(docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools run --rm -T sqlcmd \
+  -S mabna-sim -U sa -C -d "$SIM_DB" -h -1 -W \
+  -Q "SET NOCOUNT ON; UPDATE dbo.SimInvDocItem SET SimPrice = NULL WHERE SimLineId = 801; SELECT @@ROWCOUNT" \
+  | tr -d '\r' | sed '/^[[:space:]]*$/d' | tail -n 1)
+echo "SimPrice NULL update changed rows=$null_changed"
+[ "$null_changed" = "1" ] || { echo "expected UPDATE to change 1 row, got $null_changed"; exit 1; }
 # default Sync__MaxRejectedRows=0: the run fails and keeps the previous copy (the line is not imported as zero)
 sync_now
 psql_q "select status, error_message from sync_job order by id desc limit 1"
-psql_q "select source_key, quantity, gross_amount from mabna.sales_return_line where source_key='201'"
+psql_q "select source_key, quantity, gross_amount from mabna.sales_return_line where source_key='801'"
 # raise the reject limit temporarily to observe the reject and the skipped zero import
 Sync__MaxRejectedRows=1 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d api
 sync_now
 psql_q "select rows_rejected, message from sync_log where sync_job_id=(select max(id) from sync_job) and table_logical='sales_return_line'"
-psql_q "select count(*) from mabna.sales_return_line where source_key='201'"
-psql_q "select count(*) from mabna.sales_return_line where source_key='201' and gross_amount=0"
+psql_q "select count(*) from mabna.sales_return_line where source_key='801'"
+psql_q "select count(*) from mabna.sales_return_line where source_key='801' and gross_amount=0"
 # restore the simulator row and the default api configuration, then resync to baseline
-sim_q "UPDATE dbo.SimInvDocItem SET SimPrice = $orig WHERE SimLineId = 201"
+restore_changed=$(docker compose -f deploy/docker-compose.mabna-sim.yml --profile tools run --rm -T sqlcmd \
+  -S mabna-sim -U sa -C -d "$SIM_DB" -h -1 -W \
+  -Q "SET NOCOUNT ON; UPDATE dbo.SimInvDocItem SET SimPrice = $orig WHERE SimLineId = 801; SELECT @@ROWCOUNT" \
+  | tr -d '\r' | sed '/^[[:space:]]*$/d' | tail -n 1)
+echo "SimPrice restore changed rows=$restore_changed"
+[ "$restore_changed" = "1" ] || { echo "expected UPDATE to change 1 row, got $restore_changed"; exit 1; }
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.purchasing-dev.yml up -d --build api
 sync_now
-psql_q "select source_key, quantity, gross_amount from mabna.sales_return_line where source_key='201'"
-psql_q "select table_name,row_count,content_hash from mabna.fn_sync_fingerprint() where table_name in ('sales_document','sales_line','sales_return_line') order by 1" > /tmp/fp_seed_restored
+psql_q "select source_key, quantity, gross_amount from mabna.sales_return_line where source_key='801'"
+psql_q "select table_name,row_count,content_hash from mabna.fn_sync_fingerprint() where table_name in ('sales_invoice','sales_return','sales_line','sales_return_line') order by 1" > /tmp/fp_seed_restored
 diff /tmp/fp_seed_baseline /tmp/fp_seed_restored
 ```
 
-**Expected result**: with `SimPrice = NULL` on line 201, the default `Sync__MaxRejectedRows=0`
-run ends `failed` and keeps the previous sales copy (line 201 still has its original quantity and
+**Expected result**: the `UPDATE ... WHERE SimLineId = 801` changed exactly 1 row
+(`changed rows=1`); with `SimPrice = NULL` on line 801, the default `Sync__MaxRejectedRows=0`
+run ends `failed` and keeps the previous sales copy (line 801 still has its original quantity and
 non-zero `gross_amount`); with the temporary `Sync__MaxRejectedRows=1` the run succeeds (or
 records the reject in `sync_log`) with `rows_rejected = 1` and message containing
-`rejected:amount-invalid=1`, line `source_key='201'` is absent from `mabna.sales_return_line`
-and no zero-amount return line is imported for it (`count(*) where source_key='201' and
+`rejected:amount-invalid=1`, line `source_key='801'` is absent from `mabna.sales_return_line`
+and no zero-amount return line is imported for it (`count(*) where source_key='801' and
 gross_amount=0` is 0); after restoring the original `SimPrice` and default API configuration and
-resyncing, line 201 returns with its baseline quantity and gross amount and the fingerprint
+resyncing, line 801 returns with its baseline quantity and gross amount and the fingerprint
 `diff` is empty — seeded totals return to baseline.
 
 ## Flow 6 — Customer type: pharmacies vs staff/other
@@ -450,8 +463,8 @@ refetches.
 grep -n "Hermes\|Kanban" AGENTS.md || echo "no Hermes/Kanban"
 sed -n '/^## Workflow/,/^## /p' AGENTS.md | head -8
 grep -n "کل ارزش افزوده\|line VAT\|every customer\|همه مشتری\|هر مشتری" docs/metrics/sales.md || echo "superseded statements absent"
-git diff -- zharfa-prd.phases.md                                     # empty: Phase 8 **Spec:** unchanged
-git diff --stat -- specs/010-real-sales-data/spec.md specs/010-real-sales-data/plan.md specs/010-real-sales-data/tasks.md
+git diff origin/master...HEAD -- zharfa-prd.phases.md                 # empty: Phase 8 **Spec:** unchanged
+git diff --stat origin/master...HEAD -- specs/010-real-sales-data/spec.md specs/010-real-sales-data/plan.md specs/010-real-sales-data/tasks.md
 grep -n "T063" specs/010-real-sales-data/tasks.md                    # sales part done, vendor-balance/§7.7/§7.8 open
 grep -n "| 39 \|| 62 \|header tax\|customer type\|return line" specs/010-real-sales-data/source-verification.md | head
 git status --short                                                   # no generated/ files, no real map
