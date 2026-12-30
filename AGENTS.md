@@ -148,8 +148,8 @@ dotnet test backend/Zharfa.Api.Tests                              # backend unit
 - Replacing Mabna, editing operational transactions, writes to the legacy
   database, ERP functionality, automated accounting or business decisions.
 - In Release 2: warehouse/inventory modules (Release 3) except stock and
-  movement of one chosen product (گردش کالا, F37, Phase 10: quantities only, as
-  of the last sync), Warehouse/Viewer
+  movement of one chosen product (گردش کالا, F37, Phase 10: as of the last
+  sync, no cost or stock value), Warehouse/Viewer
   roles, margin or profit from a costing method, purchasing–sales–inventory
   reports, other users or office PCs, custom PDF pipeline (browser-print only).
 - Platform Assistant, MCP tool catalog, AI anomaly/pattern engine, Metabase

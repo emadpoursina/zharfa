@@ -170,17 +170,19 @@
 - F37 — all
 **Exit criteria:**
 - [x] The manager's Mabna screens (product stock and گردش کالا) are recorded as the reference in F37: columns, filters, and default period, with no real data in the repo
-- [ ] Every stock source item (stock document, stock line, operation type and its direction, warehouse, opening stock) is recorded as confirmed, corrected, or unknown against live Mabna (logical names only in the repo); a figure whose item is unverified shows "data unavailable"
+- [ ] Every stock source item (stock document, stock line, operation type and its direction, warehouse, opening stock, sale price, consumer price) is recorded as confirmed, corrected, or unknown against live Mabna (logical names only in the repo); a figure whose item is unverified shows "data unavailable"
 - [ ] The simulator holds synthetic data for every stock operation type; "Sync now" shows row counts for the stock tables, and a forced failure keeps the previous data of every table
 - [ ] Searching a product by name or code, with ی/ک variants equal, opens گردش کالا for it directly, with product details and physical stock per batch and in total, labeled "as of last sync" with the sync time
 - [ ] گردش کالا lists the product's movements with every column of the F37 reference screen, ordered by execution date with a running balance, opens on the current fiscal year, and filters by Jalali period, batch, and operation type
 - [ ] Opening balance plus in minus out equals the closing balance for every filter by period and batch, and the closing balance at the last sync equals the stock shown
 - [ ] Stock and movements equal the direct-source query for at least three products on the simulator and three real products on live Mabna, and the manager's Mabna screen shows the same figures for the real ones at the same date
 - [ ] The report can be saved, exported to .xlsx, and printed in Persian RTL; each states the period, filters, and last-sync time
-- [ ] No price, cost, or stock value appears on the page, its export, or its print
+- [ ] Each movement shows the sale price and consumer price recorded on its stock line, equal to live Mabna for the three real products; an unverified price shows "data unavailable"
+- [ ] With the sales-report permission, a link on the product page opens the Phase 9 sales transaction history filtered to that product and period; without it, the link is absent and the sales API returns 403
+- [ ] No cost, stock value, or profit appears on the page, its export, or its print
 - [ ] A user without the product-movement permission gets 403, and the attempt is logged
 - [ ] A full sync with the stock tables at real volume meets the §8 sync-duration target
-**Out of scope:** Live stock, stock after open orders (موجودی نهایی), the other tabs of the Mabna screen, stock valuation and costing, expiry and low-stock alerts, a stock list across all products, transfer and adjustment reports (Release 3), AI questions over stock and movement (Release 3).
+**Out of scope:** Live stock, stock after open orders (موجودی نهایی), current list prices, the other tabs of the Mabna screen (price, status, bonus and credit-term changes, unfinalized orders, commission), stock valuation and costing, expiry and low-stock alerts, a stock list across all products, transfer and adjustment reports (Release 3), AI questions over stock and movement (Release 3).
 **Spec:** none
 
 ## Phase 11: Pharmacy analysis
