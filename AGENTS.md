@@ -8,11 +8,11 @@
   never replacing it and never writing to it.
 - **Name:** the project is **Zharfa**; older PRDs carry the working product
   name "Pharmacy Analytics". Use *Zharfa* in repo docs, cards and commit messages.
-- **Scope authority:** `zharfa-prd.md` (v4.0, 2026-12-18) governs all work
+- **Scope authority:** `zharfa-prd.md` (v4.1, 2026-12-30) governs all work
   after Demo 1: three releases (1 Vendors & Purchasing — live; 2 Pharmacy
   Sales — detailed; 3 Warehouse — outlined) on read-only Mabna data. Its phase
   plan `zharfa-prd.phases.md` orders Release 1 (Phases 1–7) and Release 2
-  (Phases 8–14) into feature runs (`phase: zharfa-prd.phases.md#N`). It is the only PRD in scope. Everything
+  (Phases 8–15) into feature runs (`phase: zharfa-prd.phases.md#N`). It is the only PRD in scope. Everything
   in `docs/prd-archive/` (Demo 1 PRD v2.0, PRD v1.1, the three-release
   direction draft) is history/reference and yields to `zharfa-prd.md`. Spec 002 is superseded: its connector,
   guards and simulator are the Release 1 foundation, and its receivables/cash
@@ -48,8 +48,8 @@
   phases run strictly in order, one feature run each. Release 1 is done after
   Phase 7 (go-live, `specs/009-laptop-go-live`; its vendor-financials on-site
   verification moves to the Phase 8 visit and its outstanding reconciliation
-  months to Phase 14);
-  Release 2 is done after Phase 14. Demo 1 was done when its
+  months to Phase 15);
+  Release 2 is done after Phase 15. Demo 1 was done when its
   §4 five checks held (history).
 - Ask rather than guessing when a consequential project decision is unclear.
 - Update related project documentation when behavior or interfaces change.
@@ -147,7 +147,9 @@ dotnet test backend/Zharfa.Api.Tests                              # backend unit
 
 - Replacing Mabna, editing operational transactions, writes to the legacy
   database, ERP functionality, automated accounting or business decisions.
-- In Release 2: warehouse/inventory modules (Release 3), Warehouse/Viewer
+- In Release 2: warehouse/inventory modules (Release 3) except stock and
+  movement of one chosen product (گردش کالا, F37, Phase 10: as of the last
+  sync, no cost or stock value), Warehouse/Viewer
   roles, margin or profit from a costing method, purchasing–sales–inventory
   reports, other users or office PCs, custom PDF pipeline (browser-print only).
 - Platform Assistant, MCP tool catalog, AI anomaly/pattern engine, Metabase
