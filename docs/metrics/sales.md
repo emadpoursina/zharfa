@@ -1,6 +1,6 @@
 # Sales metrics: definitions
 
-**Scope**: Release 2, Phase 8 (`zharfa-prd.md` v4.0, F35 AC1/AC4/AC5 for net sales and the with-tax total, F34;
+**Scope**: Release 2, Phase 8 (`zharfa-prd.md` v4.1, F35 AC1/AC4/AC5 for net sales and the with-tax total, F34;
 `specs/010-real-sales-data` and `specs/011-sales-returns-and-tax`).
 **Single source**: each metric has exactly one definition here. The SQL in `db/migrations/0015_sales_returns_and_tax.sql`
 (`mabna.fn_sales_lines`, `mabna.fn_sales_totals`, `mabna.fn_first_sales_data_month`, `mabna.fn_active_pharmacies`,
@@ -55,7 +55,7 @@ sales reports, pharmacy pages, exports and AI answers. Every consumer uses these
 - **Separation**: net sales, cash received and the receivables balance are **three separate formulas**. None is
   presented as another, and a price difference between purchase and selling prices is never presented as profit
   or margin. Phase 8 defines the sales net-sales family, VAT, with-tax total and the non-pharmacy line; the
-  receivables/cash formulas come in Phase 11.
+  receivables/cash formulas come in Phase 12.
 - **Receivables data**: receivable documents and cheques are synced and quality-checked, but no sales figure reads
   them.
 

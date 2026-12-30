@@ -90,32 +90,32 @@ owner step (T031/T063). Real Mabna names and the verification results are never 
 | 38 | Sales line: line discount | confirmed | 1405/10/07–09 | Line discount read; basis `lineAndDocument` |
 | 39 | Sales invoice header: tax (replaces retired sales line VAT) | confirmed | 1405/10/07–09 | One header-level tax amount on top of the sales amount after discounts, equal to the detailed tax-line total; no usable line-level tax; old line VAT item retired and never read |
 | 40 | Sales line: change marker | confirmed | 1405/10/07–09 | Full read strategy with keyset paging (bounded pages) |
-| 41 | Receivable document: table (object and entity status) | corrected | 1405/10/07–09 | Role corrected: opening balances only, still unusable as the receivables source; no receivables figure computed (Phase 11) |
-| 42 | Receivable document: key | unknown | | Not usable as the receivables source; Phase 11 |
-| 43 | Receivable document: document number | unknown | | Phase 11 |
-| 44 | Receivable document: pharmacy key | unknown | | Phase 11 |
-| 45 | Receivable document: document date and format | unknown | | Phase 11 |
-| 46 | Receivable document: amount | unknown | | Stored only; Phase 11 |
-| 47 | Receivable document: cancelled rule | unknown | | Phase 11 |
-| 48 | Receivable document: change marker | unknown | | Phase 11 |
-| 49 | Receivable cheque: table (object and entity status) | unknown | | Synced and validated only, no Phase 8 figure; customer link and last state not in the cheque table itself, Phase 11 |
-| 50 | Receivable cheque: key | unknown | | Phase 11 |
-| 51 | Receivable cheque: pharmacy key | unknown | | Customer link not in the cheque table itself and not expressible by the map yet; stays unknown/candidate, Phase 11 |
-| 52 | Receivable cheque: issue date and format | unknown | | Not used in Phase 8; Phase 11 |
-| 53 | Receivable cheque: due date | unknown | | Corrected semantics for Phase 11: overdue counts from the invoice due date |
-| 54 | Receivable cheque: amount | unknown | | Stored only; Phase 11 |
+| 41 | Receivable document: table (object and entity status) | corrected | 1405/10/07–09 | Role corrected: opening balances only, still unusable as the receivables source; no receivables figure computed (Phase 12) |
+| 42 | Receivable document: key | unknown | | Not usable as the receivables source; Phase 12 |
+| 43 | Receivable document: document number | unknown | | Phase 12 |
+| 44 | Receivable document: pharmacy key | unknown | | Phase 12 |
+| 45 | Receivable document: document date and format | unknown | | Phase 12 |
+| 46 | Receivable document: amount | unknown | | Stored only; Phase 12 |
+| 47 | Receivable document: cancelled rule | unknown | | Phase 12 |
+| 48 | Receivable document: change marker | unknown | | Phase 12 |
+| 49 | Receivable cheque: table (object and entity status) | unknown | | Synced and validated only, no Phase 8 figure; customer link and last state not in the cheque table itself, Phase 12 |
+| 50 | Receivable cheque: key | unknown | | Phase 12 |
+| 51 | Receivable cheque: pharmacy key | unknown | | Customer link not in the cheque table itself and not expressible by the map yet; stays unknown/candidate, Phase 12 |
+| 52 | Receivable cheque: issue date and format | unknown | | Not used in Phase 8; Phase 12 |
+| 53 | Receivable cheque: due date | unknown | | Corrected semantics for Phase 12: overdue counts from the invoice due date |
+| 54 | Receivable cheque: amount | unknown | | Stored only; Phase 12 |
 | 55 | Receivable cheque: instrument type | unknown | | Stored for later phases |
-| 56 | Receivable cheque: state | unknown | | Last state not in the cheque table itself and not expressible by the map yet; stays unknown/candidate, Phase 11 |
-| 57 | Receivable cheque: cancelled rule | unknown | | Phase 11 |
-| 58 | Receivable cheque: change marker | unknown | | Phase 11 |
+| 56 | Receivable cheque: state | unknown | | Last state not in the cheque table itself and not expressible by the map yet; stays unknown/candidate, Phase 12 |
+| 57 | Receivable cheque: cancelled rule | unknown | | Phase 12 |
+| 58 | Receivable cheque: change marker | unknown | | Phase 12 |
 | 59 | Amount unit | confirmed | 1405/10/07–09 | Rial for every sales/receivables amount |
 | 60 | Discount basis of Mabna's own sales report total (map item `salesDiscountBasis`, own status, independent of purchasing) | confirmed | 1405/10/07–09 | `lineAndDocument`: line discount + header (document) discount both subtracted; no purchasing fallback |
 | 61 | Shared product master (purchases and sales) | confirmed | 1405/10/07–09 | `productMaster.shared = true`; purchases and sales share the same product master/codes |
 | 62 | Sales return header: tax (replaces retired VAT-treatment item) | confirmed | 1405/10/07–09 | One header-level tax amount on the return header, on top of the sales amount after discounts, equal to the detailed tax-line total; net tax = invoice tax − return tax; with-tax total = net sales + net tax; product-filter VAT unavailable |
 | 63 | Sales discount treatment | confirmed | 1405/10/07–09 | Sales total is after line and header discounts (`lineAndDocument`); a post-invoice discount lowers only debt and never reduces sales |
 | 64 | Sales return month | confirmed | 1405/10/07–09 | A return counts in the month the goods come back = its own document date (equals execution date on final returns) |
-| 65 | Cash-received states (for later receivables formulas) | corrected | 1405/10/07–09 | Corrected semantics for Phase 11: a cheque counts as received on the day it clears (clearance date); no receivables figure computed now |
-| 66 | Due date semantics (for later receivables formulas) | corrected | 1405/10/07–09 | Corrected for Phase 11: overdue counts from the invoice due date; no receivables figure computed now |
+| 65 | Cash-received states (for later receivables formulas) | corrected | 1405/10/07–09 | Corrected semantics for Phase 12: a cheque counts as received on the day it clears (clearance date); no receivables figure computed now |
+| 66 | Due date semantics (for later receivables formulas) | corrected | 1405/10/07–09 | Corrected for Phase 12: overdue counts from the invoice due date; no receivables figure computed now |
 | 67 | Sales return line (`salesReturnLine`): table, object and entity status | corrected | 1405/10/07–09 | Lives in the shared inventory-line table with `purchaseLine`, same link shape; entity `salesReturnLine` |
 | 68 | Sales return line: key | confirmed | 1405/10/07–09 | Line key unique within its return document |
 | 69 | Sales return line: document key (link to header) | corrected | 1405/10/07–09 | Links only to `salesReturn` composite header key and matching arity; never attaches to an invoice line's document key |

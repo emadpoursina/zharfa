@@ -375,7 +375,7 @@ statement; `source-verification.md` marks every sales logical item `confirmed`/`
 `unknown` with accounting's answers (logical names only), keeps the receivable roles
 corrected/unusable/unknown, and the on-site real-month row pending; T063 shows the sales part
 done and the vendor-balance part open; only those two 010 deliverables changed; the
-source-verification record includes corrected cheque semantics for Phase 11; leak check of
+source-verification record includes corrected cheque semantics for Phase 12; leak check of
 **added lines only** (new files and added/modified diff lines) finds zero newly added real
 Mabna names, customer names, rows or amounts — existing occurrences covered by the
 `specs/010-real-sales-data/source-verification.md` leak-check baseline exception in pre-existing

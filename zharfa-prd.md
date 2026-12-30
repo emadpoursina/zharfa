@@ -1,16 +1,17 @@
 # Product Requirements Document: Zharfa
 
-**Version:** 4.0
-**Date:** 2026-12-18 (v3.3: 2026-12-10; v3.2: 2026-12-10; v3.1: 2026-11-29; v3.0: 2026-11-16)
+**Version:** 4.1
+**Date:** 2026-12-30 (v4.0: 2026-12-18; v3.3: 2026-12-10; v3.2: 2026-12-10; v3.1: 2026-11-29; v3.0: 2026-11-16)
 **Status:** Governing — confirmed in discovery 2026-11-16 (Release 1) and 2026-12-18 (Release 2); Releases 1–2 detailed, Release 3 outlined
 **Author:** PRD Writer Agent, based on discovery with Emad Poursina
 **Supersedes:** [`docs/prd-archive/PRD-v1.1.md`](docs/prd-archive/PRD-v1.1.md) (vision reference) and [`docs/prd-archive/zharfa-demo1-prd.md`](docs/prd-archive/zharfa-demo1-prd.md) v2.0 (Demo 1 history)
 **Product direction from:** [`docs/prd-archive/prd-direction-three-releases.md`](docs/prd-archive/prd-direction-three-releases.md) ("Approved Project Direction"), reconciled with Demo 1 and spec 002 findings
-**Phase plan:** [`zharfa-prd.phases.md`](./zharfa-prd.phases.md) (Release 1: Phases 1–7; Release 2: Phases 8–14)
+**Phase plan:** [`zharfa-prd.phases.md`](./zharfa-prd.phases.md) (Release 1: Phases 1–7; Release 2: Phases 8–15)
 **v3.1 change (2026-11-29):** Release 1 no longer deploys to a company LAN server. It runs on the manager's Windows laptop with a local copy of the data. The manager refreshes that copy with "Sync now" while on the company LAN (about monthly), then uses Zharfa off-site, disconnected from Mabna. The owner accepts that real data leaves the site on this laptop, protected by the Zharfa sign-in only. The manager is the only live user, and the AI uses the cloud provider with aggregates only. Affected: F1, F12, F18, §4, §8, §9, §11, §12, §13 and Phase 7.
 **v3.2 change (2026-12-10):** By owner decision, real data may also be used on development machines. A developer may restore a dump of the real install into a local development stack (`make load-real`) to build and test against it. That stack runs in `demo` mode with `ASPNETCORE_ENVIRONMENT=Development`, which skips the data-mode mismatch check. Data integrity in development is not a goal. Real data still never reaches the repo, and production installs keep the full data-mode gate. Affected: F3, §9, R7, A2.
 **v3.3 change (2026-12-10):** The Admin may configure both AI providers from Settings → AI instead of only through the install's `.env`: name, endpoint, API type (OpenAI-compatible chat completions only in Release 1), model and reasoning effort, plus save, replace, test and delete of the cloud provider's key. Saved keys live in an encrypted key file in a server-only volume, outside the database and its backups, and are never returned to any client; `.env` values stay the fallback. Changing the cloud provider's name or endpoint withdraws the owner approval and turns the cloud provider off until a new approval note is recorded. Affected: F12, §8.
 **v4.0 change (2026-12-18):** Release 1 is live on the manager's laptop (go-live checklist signed, restore tested; record in `specs/009-laptop-go-live/spec.md`). Two Release 1 items stay open and move into Release 2: the vendor-financials on-site verification (payables sources and the accounting-confirmed balance formula), which runs on the Phase 8 visit, so the laptop shows "data unavailable" for vendor financials until then; and the outstanding real-data reconciliation months (F2, F17), which move to the Release 2 delivery (F36). Release 2 — Pharmacy Sales Analytics — is now detailed with EARS criteria (F19–F24) plus three new features: sales-data sync and source verification (F34), sales metric definitions and reconciliation (F35), and delivery to the laptop by update link (F36). Release 2 runs on the same laptop install for the same users. It is built and tested on the development machine, and the manager installs it with `zharfa.ps1 update`. Release 2 sources are mapped as candidates from the 2026-11 schema capture, and one early on-site visit verifies them before the receivables phase. The `Sales` role is seeded with no users. The cloud AI covers sales with aggregates only, after a new owner approval. Affected: §1–§8, §11–§13 and the phase plan (Phases 8–14).
+**v4.1 change (2026-12-30):** At the manager's request, one warehouse report moves forward from Release 3 into Release 2: stock and movement history (گردش کالا) for a chosen product, as of the last sync, with sale and consumer prices per movement but no cost or stock value (F37). It is the new Phase 10, right after the sales reports; the former Phases 10–14 become 11–15. The rest of F25–F31 stays in Release 3. Affected: F24, F25, F26, F36, §6, §7, §8, §9, §11, §12, §13.
 
 ---
 
@@ -147,13 +148,14 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 | F23 | AI agent — sales and cross-domain | Extend F13/F14 to sales, pharmacy, receivables and purchasing-vs-sales questions | P1 |
 | F24 | Sales role | Seeded `Sales` role and Release 2 permissions; no users at delivery | P1 |
 | F36 | Release 2 delivery to the laptop | Install by update link, first on-LAN load of the sales tables, real-data reconciliation and owner re-acceptance | P1 |
+| F37 | Product stock and movement (گردش کالا) | Pick a product; see its stock as of the last sync and its movement history with a running balance, sale and consumer prices, and a link to its sales documents; no cost or stock value (v4.1) | P1 |
 
 ### Future (Nice-to-Have) — Release 3 and later
 
 | # | Feature | Description | Priority |
 |---|---------|-------------|----------|
-| F25 | Inventory analysis | Stock levels by product and warehouse, valuation, stock history | P2 |
-| F26 | Warehouse operations | Incoming, outgoing, transfers, adjustments, movement history | P2 |
+| F25 | Inventory analysis | Stock levels across products and warehouses, valuation, stock history (stock of one chosen product: F37) | P2 |
+| F26 | Warehouse operations | Incoming, outgoing, transfers, adjustments, movement history (movement of one chosen product: F37) | P2 |
 | F27 | Inventory risk | Expired and expiring products, low stock, overstock, slow-moving, dead stock, turnover | P2 |
 | F28 | Full cross-domain reports | Purchasing vs sales vs inventory, inventory investment, turnover vs purchasing frequency | P2 |
 | F29 | AI agent — warehouse and full cross-domain | Extend the agent to all three domains | P2 |
@@ -178,7 +180,8 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 │   ├── Sales reports              (F19: by product / pharmacy / representative / category, trend, most and least sold, returns, transactions)
 │   ├── Pharmacies                 (F20: directory, profile, segments, top / declining / inactive)
 │   ├── Receivables                (F21: balances, aging, cash received, sales vs collections; receivables permission only)
-│   └── Purchasing vs sales        (F22; roles with both purchasing and sales report permissions)
+│   ├── Purchasing vs sales        (F22; roles with both purchasing and sales report permissions)
+│   └── Product movement           (F37: product search, stock as of last sync, گردش کالا; product-movement permission only)
 ├── Warehouse                      (Release 3 — not shown in production until built)
 ├── AI Assistant                   (F13, F14)
 ├── Reports
@@ -194,7 +197,7 @@ Zharfa is a self-hosted, Persian (RTL) business-intelligence and AI reporting ap
 
 ## 7. Functional Requirements
 
-Release 1 (F1–F18) and Release 2 (F19–F24, F34–F36) requirements are binding for the phase plan. Release 3 entries are outlines; they get EARS criteria in a later PRD revision once their Mabna domain is verified (§16 of the three-release direction: reports are never built on assumed structures). Release 2 criteria apply only once their source items are verified on-site (F34); until then the affected figure shows "data unavailable".
+Release 1 (F1–F18) and Release 2 (F19–F24, F34–F37) requirements are binding for the phase plan. Release 3 entries are outlines; they get EARS criteria in a later PRD revision once their Mabna domain is verified (§16 of the three-release direction: reports are never built on assumed structures). Release 2 criteria apply only once their source items are verified on-site (F34); until then the affected figure shows "data unavailable".
 
 ### F1: Mabna purchase-data sync
 
@@ -499,7 +502,7 @@ Release 2 reuses every Release 1 capability unchanged: the read-only connector a
 #### Acceptance Criteria
 
 1. THE System SHALL seed the role `Sales` with the sales-report, pharmacy, and receivables permissions, and without purchasing reports, vendor financials, cross-domain reports, or administrative permissions.
-2. THE System SHALL grant every Release 2 permission to Management, the sales-report and receivables permissions to Finance, and no Release 2 permission to Purchasing.
+2. THE System SHALL grant every Release 2 permission to Management, the sales-report and receivables permissions to Finance, and no Release 2 permission to Purchasing. The product-movement permission (F37) goes to Management only.
 3. IF a user calls a Release 2 API without the required permission, THEN THE System SHALL return 403 and log the attempt, as F9.
 4. THE System SHALL deliver Release 2 with no user assigned to the `Sales` role.
 
@@ -512,14 +515,36 @@ Release 2 reuses every Release 1 capability unchanged: the read-only connector a
 1. WHEN the manager starts the update from the Release 2 link, THE System SHALL install the bundle through `zharfa.ps1 update`, migrate the database forward, and roll back to the `pre-update` backup if the new version is not healthy.
 2. WHEN the first sync after the update runs on the company LAN, THE System SHALL load the Release 2 tables in full and SHALL keep every Release 1 figure unchanged.
 3. THE Release 2 bundle SHALL pass an upgrade of a copy of the Release 1 install on the development machine, with Release 1 reports showing the same figures after the upgrade, before its update link is sent.
-4. WHEN the Release 2 go-live checklist is complete, THE System SHALL have passed the F35 reconciliation for three real months, and the F2 and F17 reconciliation for the Release 1 sample months still outstanding.
-5. THE Release 2 go-live checklist SHALL record the owner's acceptance that sales, pharmacy, and receivables data are held on the laptop under the Zharfa sign-in only, and the owner's cloud-AI approval covering sales aggregates, which the Admin SHALL record on the laptop during the Release 2 on-LAN visit (F23 criterion 5).
+4. WHEN the Release 2 go-live checklist is complete, THE System SHALL have passed the F35 reconciliation for three real months, and the F2 and F17 reconciliation for the Release 1 sample months still outstanding, and the F37 comparison for three real products.
+5. THE Release 2 go-live checklist SHALL record the owner's acceptance that sales, pharmacy, receivables, and stock-movement data are held on the laptop under the Zharfa sign-in only, and the owner's cloud-AI approval covering sales aggregates, which the Admin SHALL record on the laptop during the Release 2 on-LAN visit (F23 criterion 5).
+
+### F37: Product stock and movement (گردش کالا)
+
+**User Story:** As a Manager, I want to pick a product and see its stock and every movement behind it, so that I can follow a product without opening Mabna's stock and گردش کالا screens.
+
+Stock here is a copy as of the last sync, about monthly on the laptop. It does not replace Mabna for checking what is available at the moment of a sale.
+
+**Reference screens** (manager's photos, 2026-12-28; kept out of the repo). In Mabna the manager opens یافتن موجودی در دفتر مرکزی, picks a product in انتخاب کالا, and presses F6 for گردش کالا. Zharfa needs one page: the product search is on the گردش کالا page itself. The Mabna list shows, in order: تاریخ اجرا، سریال برگه، تاریخ برگه، شماره برگه، کد عمل، نوع عملیات، تعداد، شماره بچ، تاریخ انقضا، موجودی (running)، نوع معامله، نام طرف حساب، شماره عطف. It filters by year, period, center, warehouse, batch, and document type, and opens on the current fiscal year to date. The company has one warehouse (انبار مرکزی), so Zharfa needs no center or warehouse filter; the sync still stores the warehouse of each document.
+
+#### Acceptance Criteria
+
+1. WHEN a user searches for a product by name or code in Persian, THE System SHALL return matching products, matching ی/ک variants as equal, and SHALL open گردش کالا for the chosen product directly, with no step in between.
+2. WHEN a product page opens, THE System SHALL show the product's code, name, supplier, manufacturer, group, and packaging, and its physical stock quantity per batch and in total, labeled as of the last sync with the sync time.
+3. THE System SHALL list the product's movements for the selected Jalali period, by default the current fiscal year up to the last sync, with the columns of the reference screen, showing the quantity as in or out, ordered by execution date (تاریخ اجرا), and SHALL start the running balance from the opening balance of the period. Period and stock date use the execution date, not the document date; the two can differ.
+4. THE System SHALL compute stock as one documented formula, incoming minus outgoing quantities over the operation types verified as moving stock, and SHALL NOT count a year's opening-stock document in addition to the movements it already carries forward.
+5. THE System SHALL use the same formula for the stock figure and the running balance, so that the closing balance at the last sync equals the stock shown.
+6. THE System SHALL copy the stock documents and lines through the read-only connector under the F34 rules (verified source items only, previous data kept on failure, no `HOST_ID()` views), and SHALL NOT execute Mabna's report procedures.
+7. WHEN the reconciliation check runs for a product and date, THE System SHALL compare its stock and movement totals with the same query run directly against the source data and log the result; a mismatch SHALL block sign-off.
+8. THE System SHALL show, on each movement, the sale price (قیمت فروش) and consumer price (قیمت مصرف‌کننده) recorded on that stock line, each only once its source item is verified ("data unavailable" until then), and SHALL NOT show cost, stock value, or any price difference as profit in this report. Stock is physical stock: Mabna's موجودی نهایی, which subtracts open orders and their bonus quantities, is not shown, because open orders are not synced.
+9. THE System SHALL give the report the F8 capabilities that apply to one product, with batch and operation type added to the filters, and SHALL support saving it (F15) and exporting it (F16).
+10. THE System SHALL show the report only to roles with the product-movement permission, and SHALL return 403 and log the attempt otherwise, as F9.
+11. WHERE the user has the sales-report permission, THE System SHALL link from the product page to the F19 sales transaction history filtered to that product and period, in place of Mabna's فاکتورها tab.
 
 ### F25–F31: Release 3 — Warehouse & Inventory Analytics (outline)
 
 **User Story:** As a Manager, I want inventory, expiry, and stock-movement analytics combined with purchasing and sales, so that I can manage inventory risk and investment.
 
-Outline: per the three-release direction §7; batch and expiry data must be verified in Mabna first; inventory valuation needs an approved costing method. EARS criteria are written when Release 3 is phased.
+Outline: per the three-release direction §7; batch and expiry data must be verified in Mabna first; inventory valuation needs an approved costing method. EARS criteria are written when Release 3 is phased. Stock and movement history of one chosen product moved to Release 2 as F37 (v4.1).
 
 ### F32–F33: Future (outline)
 
@@ -534,14 +559,14 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | Data freshness | Sync | Manual "sync now" on the company LAN, about monthly; last-sync time on every page and a stale-data notice after 35 days (configurable) |
 | Performance | Dashboard and report API on synced data | p95 < 2 s for 3 years of data |
 | Performance | First screen load on the laptop | < 3 s |
-| Performance | Sync duration (Release 2) | The first full load including the sales tables completes on the company LAN within 30 minutes; a later "Sync now" within 15 minutes |
+| Performance | Sync duration (Release 2) | The first full load including the sales and stock-movement tables completes on the company LAN within 30 minutes; a later "Sync now" within 15 minutes |
 | Performance | AI answer (cloud provider) | Target < 30 s |
 | Availability | Service hours | Whenever the laptop is on; reports work offline; no formal SLA in Release 1 |
 | Recovery | Backup | PostgreSQL backup before each sync and on demand, on the laptop; restore tested before go-live. The data itself can be re-synced from Mabna; backups protect app data (users, saved reports, audit log) |
 | Security | Authentication | Username and password with hashed storage, server sessions; MFA deferred with remote access |
 | Security | Transport | Localhost only, no network listener; TLS on the Mabna connection where Mabna's SQL Server supports it |
 | Security | Authorization | Server-side permission checks on every API; direct-API negative tests per role |
-| Security | Data at rest | Owner-accepted: real data on the laptop is protected by the Zharfa sign-in only (no disk or database encryption required in Releases 1–2); Release 2 adds sales, pharmacy and receivables data, re-accepted in its go-live checklist (F36) |
+| Security | Data at rest | Owner-accepted: real data on the laptop is protected by the Zharfa sign-in only (no disk or database encryption required in Releases 1–2); Release 2 adds sales, pharmacy, receivables and stock-movement data, re-accepted in its go-live checklist (F36) |
 | Security | Secrets | Laptop server env or Docker secrets (Mabna read-only login, cloud AI key), or for the cloud AI key the encrypted key file the Admin UI writes to a server-only volume (v3.3); never in frontend bundle, repo, database, backups, or logs |
 | Privacy | Cloud AI | Off by default in code; enabled on the laptop install with recorded owner approval; aggregates only. Release 2 aggregates may name pharmacies, never representatives, invoice rows, cheque numbers or contact details, and need an approval that covers sales data (F23) |
 | Integrity | Reconciliation | API totals equal direct-source totals for every reconciled metric; mismatch blocks sign-off |
@@ -560,7 +585,7 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | Desktop | WebView2 + WPF thin shell | Locked since Demo 1; the manager's laptop runs Windows |
 | Database | PostgreSQL (reporting copy + app data) | Locked; reserved SourceRecord/SyncJob/SyncLog tables already exist for the sync |
 | Source connector | Microsoft.Data.SqlClient read-only connector (spec 002 code) | Already built with allowlist, SELECT-only guard, and write checks; tested against the simulator |
-| Sync scheduler | .NET hosted background service | No new dependency for a nightly job at this data volume (largest table ~416k rows); disabled on the laptop install |
+| Sync scheduler | .NET hosted background service | No new dependency for a nightly job at this data volume (largest table ~554k rows, the stock lines of F37); disabled on the laptop install |
 | Dev source | `deploy/mabna-sim/` SQL Server simulator with synthetic data; optionally a restored dump of the real install (`make load-real`, v3.2) | Real data never reaches the repo; schema captured as metadata only |
 | AI (code default) | Local model via Ollama behind the existing `IAiProvider` | Default for future server installs |
 | AI (laptop install) | Existing cloud provider, aggregates only | The laptop cannot host a local model; enabled with owner approval |
@@ -595,7 +620,7 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | Data quality | No report shows figures from records with unflagged validation issues | Data-quality page review at go-live |
 | Mabna safety | Zero write statements reach Mabna | Login permission check plus connector guard tests |
 | Reconciliation (Release 2) | Net sales, receivables balance and cash received equal Mabna for 3 real months (100%), plus the outstanding Release 1 months (F2, F17) | Reconciliation check log, before Release 2 sign-off |
-| AI accuracy (Release 2) | On a fixed 20-question Persian sales and cross-domain test set, every answer is correct and cited or says "data unavailable" | Test set run at Phase 13 and at Release 2 go-live |
+| AI accuracy (Release 2) | On a fixed 20-question Persian sales and cross-domain test set, every answer is correct and cited or says "data unavailable" | Test set run at Phase 14 and at Release 2 go-live |
 | Time to report (Release 2) | A pharmacy sales and receivables view in under 1 minute | Timed walkthrough with the manager at Release 2 go-live |
 | Release 2 safe delivery | The update installs from the link with no manual step and no rollback, or rolls back with Release 1 intact | `state/update-status.json` on the laptop |
 
@@ -618,6 +643,8 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 | R13 | Sales lines (~416k rows at capture) make full-read syncs slow on the laptop | Medium | Verify a change marker per table on-site and read incrementally where one exists; §8 sync-duration target tested on the simulator at full volume |
 | R14 | The laptop is not available during Release 2 development | Medium | Built and tested on the development machine; delivered by update link with automatic rollback; an upgrade of a copy of the Release 1 install is tested before the link is sent (F36) |
 | R15 | Sales and pharmacy customer data on the laptop widen the exposure accepted in R9 | High | The owner re-accepts it in the Release 2 go-live checklist (F36); cloud AI covers sales only after a new approval note (F23) |
+| R16 | Stock lines (~554k rows at capture) are the largest synced table and add to the R13 sync time | Medium | Verify a change marker on live Mabna and read incrementally where one exists; test the §8 sync-duration target at real volume in Phase 10 |
+| R17 | The manager may read the synced stock as live stock and act on a figure up to a month old | High | Stock is always labeled as of the last sync, with the time; the manager accepted stock as of the last sync (2026-12-30) |
 | A1 | The manager's laptop runs Windows with Docker Desktop and, on the company LAN, can reach Mabna's SQL Server | — | Confirmed 2026-11-29: Docker Desktop runs on the laptop, no paid licence needed, Mabna reachable over wired LAN only |
 | A2 | Real company data leaves the site on the manager's laptop (v3.1) and, as restored dumps, on development machines (v3.2), by owner decision; it never reaches the repo | — | Recorded in the go-live checklist; aggregates-only cloud AI (F12) |
 
@@ -639,6 +666,12 @@ Remote access, mobile/PWA, English UI, and Platform Assistant stay as long-term 
 - Is a verified due date available for aging, or does aging fall back to invoice date? (On-site verification, Phase 8.)
 - Do purchases and sales share one product master, so products match one-to-one for F22? (On-site verification, Phase 8.)
 - Is the sales representative on the invoice the one to report collections under, or a separate collector? (Owner, Phase 8 visit.)
+- Does the manager need live stock, or mainly the movement history? (Answered 2026-12-30: stock as of the last sync is enough.)
+- Which columns do the manager's stock and گردش کالا screens show, and for which period? (Answered 2026-12-30 from the manager's photos: recorded in F37.)
+- Is the central warehouse (انبار مرکزی) the only one the manager needs? (Answered 2026-12-30: yes, the company has one warehouse.)
+- Does the manager use the current prices at the top of the screen, or the other tabs (price, status, bonus and credit-term changes, commission)? F37 includes only the prices recorded on each movement and a link to the product's sales documents. Cost is left out: Mabna's two screens show different costs for one product, so accounting must first say which is right. (Manager, before Phase 10.)
+- Which operation types move stock, in which direction, do unfinalized documents count, and how is opening stock carried into a new fiscal year? (Live Mabna and the manager's screen, Phase 10.)
+- Should anyone besides Management see product movement? It names vendors and pharmacies next to quantities. (Owner, before Phase 10; default Management only.)
 
 ---
 

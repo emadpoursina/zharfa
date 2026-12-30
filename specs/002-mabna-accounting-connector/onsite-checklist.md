@@ -240,15 +240,15 @@ section runs.**
   amount/price rejection (`amount-invalid`). Pass: recorded; the return-line source is answered and
   `salesReturnLine` is mapped.
 - [ ] **Dev** Receivable document: object, key, document number, pharmacy link, date format, amount,
-  cancelled rule — and the higher question of **which object the Phase 11 receivables formula
+  cancelled rule — and the higher question of **which object the Phase 12 receivables formula
   should read**. Corrected role: the source is opening balances only and remains unusable as the
   receivables source; no receivables figure is computed now. Pass: recorded
-  corrected/unusable; Phase 11 decides the formula.
+  corrected/unusable; Phase 12 decides the formula.
 - [ ] **Dev** Receivable cheque: object, key, customer link, issue-date column and format, due date,
   amount and sign, instrument type, state source, cancelled treatment, and **which filter keeps
   customer (incoming) cheques apart from outgoing payments on the same object**. The customer link
   and last state are not in the cheque table itself and cannot be expressed by the map yet: they
-  stay unknown/candidate for Phase 11. Corrected semantics recorded for Phase 11: a cheque counts
+  stay unknown/candidate for Phase 12. Corrected semantics recorded for Phase 12: a cheque counts
   as received on the day it clears (clearance date), and overdue counts from the invoice due date.
   Pass: recorded unknown/candidate; no receivables figure computed now.
 - [ ] **Dev** Amount unit: confirm Rial with the owner for every sales/receivables amount column.
@@ -276,11 +276,11 @@ section runs.**
     never reduces sales. Pass: recorded.
   - [ ] Return month: a return counts in the month the goods come back = its own document date
     (confirmed; document date equals execution date on final returns). Pass: recorded.
-  - [ ] Cash-received states (for Phase 11): corrected semantics — a cheque counts as received on
+  - [ ] Cash-received states (for Phase 12): corrected semantics — a cheque counts as received on
     the day it clears (clearance date); no receivables figure is computed now. Pass: recorded for
-    Phase 11.
-  - [ ] Due date semantics (for Phase 11): corrected — overdue counts from the invoice due date; no
-    receivables figure is computed now. Pass: recorded for Phase 11.
+    Phase 12.
+  - [ ] Due date semantics (for Phase 12): corrected — overdue counts from the invoice due date; no
+    receivables figure is computed now. Pass: recorded for Phase 12.
 - [ ] **Dev** Production-mode real-month net-sales reconcile (pending owner step): run
   `reconcile sales --month YYYY-MM --pharmacy <key>` and no filter on a production-mode install
   against live Mabna with the owner-approved map (`--show-amounts` only on the on-site screen; the

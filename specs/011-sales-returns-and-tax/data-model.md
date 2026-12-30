@@ -197,7 +197,7 @@ pharmacy_values)`; `fn_first_data_month` unchanged).
 - **Return month**: return counts in its own document month (confirmed). Discount basis
   `lineAndDocument` (confirmed). Cancelled rule `none` (confirmed; a cancelled invoice is a
   return). All amounts Rial. Purchases and sales share a product master. Post-invoice discount
-  is not a sales figure (debt only, Phase 11).
+  is not a sales figure (debt only, Phase 12).
 
 ## 5. Availability (per figure)
 

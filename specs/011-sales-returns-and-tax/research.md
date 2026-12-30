@@ -326,7 +326,7 @@ product master, Rial, post-invoice discount, product-filter VAT limitation). `AG
 Workflow's first two bullets are replaced with a statement that development happens in Claude
 Code (no Hermes/Kanban). `specs/010-real-sales-data/source-verification.md` records every sales
 logical item as confirmed/corrected/unknown per the verified facts, the accounting answers
-(logical names only), the corrected cheque semantics for Phase 11 (received on clearance day;
+(logical names only), the corrected cheque semantics for Phase 12 (received on clearance day;
 overdue from invoice due date), and keeps the on-site real-month row pending for the
 owner/orchestrator;
 T063's sales part is marked done while the vendor-balance/§7.7/§7.8 part stays open; no other
