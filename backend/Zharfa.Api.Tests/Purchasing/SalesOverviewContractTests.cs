@@ -80,11 +80,14 @@ public class SalesOverviewContractTests
         Assert.Contains("resync-required", text, StringComparison.Ordinal);
         Assert.Contains("فروش خالص", text, StringComparison.Ordinal);
 
-        // Spec 011 US4: the one short server-computed non-pharmacy line is rendered as delivered,
-        // never computed or filtered in the browser.
+        // Spec 011 US4 / owner UAT round 2 U1: the one short server-computed non-pharmacy figure is
+        // rendered as a KpiCard as delivered, never computed or filtered in the browser.
         Assert.Contains("nonPharmacyNet", text, StringComparison.Ordinal);
-        Assert.Contains("سهم مشتریان غیرداروخانه", text, StringComparison.Ordinal);
+        Assert.Contains("سهم مشتریان غیرداروخانه از فروش خالص", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Number(sales.nonPharmacyNet", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("<p className=\"text-sm text-gray-700\" data-figure=\"nonPharmacyNet\">", text, StringComparison.Ordinal);
+        Assert.Contains("<div data-figure=\"nonPharmacyNet\">", text, StringComparison.Ordinal);
+        Assert.Contains("value={sales.nonPharmacyNet}", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -92,8 +95,27 @@ public class SalesOverviewContractTests
     {
         var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sources", "OverviewPurchasing.tsx"));
 
-        Assert.Contains("faRialFromDecimal(sales.nonPharmacyNet)", text, StringComparison.Ordinal);
+        // The card renders the server value through KpiCard (which formats once via
+        // faRialFromDecimal); there is no direct call and no second currency word.
+        Assert.DoesNotContain("faRialFromDecimal(sales.nonPharmacyNet)", text, StringComparison.Ordinal);
         Assert.DoesNotContain("faRialFromDecimal(sales.nonPharmacyNet)} ریال", text, StringComparison.Ordinal);
+        Assert.Contains("value={sales.nonPharmacyNet}", text, StringComparison.Ordinal);
+        Assert.Contains("note=", text, StringComparison.Ordinal);
+        Assert.Contains("فروش خالص به کارکنان و سایر مشتریان؛ در تعداد داروخانه‌های فعال و پنج داروخانه برتر نیامده است.", text, StringComparison.Ordinal);
+        Assert.Contains("REASON_TEXT[nonPharmacyReason] ?? nonPharmacyReason", text, StringComparison.Ordinal);
+        Assert.Contains("label=\"سهم مشتریان غیرداروخانه از فروش خالص\"", text, StringComparison.Ordinal);
+
+        // Placement: the active-pharmacies card and the non-pharmacy card share one column
+        // container with the usual gap, beside the sales trend (active pharmacies first).
+        var trendIndex = text.IndexOf("title={SALES_TREND_TITLE}", StringComparison.Ordinal);
+        var activeIndex = text.IndexOf("داروخانه‌های فعال</h4>", trendIndex, StringComparison.Ordinal);
+        var nonPharmacyIndex = text.IndexOf("<div data-figure=\"nonPharmacyNet\">", StringComparison.Ordinal);
+        Assert.True(trendIndex >= 0 && activeIndex > trendIndex && nonPharmacyIndex > activeIndex,
+            "the non-pharmacy card must sit under the active-pharmacies card beside the sales trend");
+        var columnIndex = text.LastIndexOf("<div className=\"flex flex-col gap-4\">", nonPharmacyIndex, StringComparison.Ordinal);
+        Assert.True(columnIndex > trendIndex && columnIndex < activeIndex,
+            "the active-pharmacies card and the non-pharmacy card must share one column container");
+
         // Purchasing rendering is unchanged.
         Assert.Contains("faRialFromDecimal(overview.totals.vatInvoice)", text, StringComparison.Ordinal);
         Assert.Contains("faRialFromDecimal(overview.totals.vatReturn)", text, StringComparison.Ordinal);

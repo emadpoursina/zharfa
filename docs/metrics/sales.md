@@ -54,7 +54,7 @@ sales reports, pharmacy pages, exports and AI answers. Every consumer uses these
 - **Product filter**: on the line (`product_source_key`), applied after the document-discount allocation.
 - **Separation**: net sales, cash received and the receivables balance are **three separate formulas**. None is
   presented as another, and a price difference between purchase and selling prices is never presented as profit
-  or margin. Phase 8 defines the sales net-sales family, VAT, with-tax total and the non-pharmacy line; the
+  or margin. Phase 8 defines the sales net-sales family, VAT, with-tax total and the non-pharmacy card; the
   receivables/cash formulas come in Phase 12.
 - **Receivables data**: receivable documents and cheques are synced and quality-checked, but no sales figure reads
   them.
@@ -133,7 +133,7 @@ fewer are shown when fewer exist. Lines without a product or a missing product m
 
 **Non-pharmacy net sales** = the month's net sales (invoices − returns by own document date) from known
 non-pharmacy customers: master row exists and its non-blank type value is not in `customerTypes.pharmacyValues`.
-Blank/NULL type values and keys missing from the master are unknown and excluded from this line (they stay in
+Blank/NULL type values and keys missing from the master are unknown and excluded from this card (they stay in
 company totals). It is computed server-side and available only when net sales, the customer-type mapping and both
 header pharmacy links are usable.
 

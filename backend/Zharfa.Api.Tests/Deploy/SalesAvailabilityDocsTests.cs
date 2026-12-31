@@ -24,6 +24,10 @@ public class SalesAvailabilityDocsTests
     private static readonly string Tasks = Normalize(Read("tasks.md"));
     private static readonly string DeployReadme = Normalize(Read("../deploy/deploy-README.md"));
     private static readonly string BackendReadme = Normalize(Read("../deploy/backend-README.md"));
+    private static readonly string SourceMap = Normalize(Read("contracts-source-map.md"));
+    private static readonly string Quickstart = Normalize(
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "specs", "quickstart.md")));
+    private static readonly string Changelog = Normalize(Read("changelog.md"));
 
     private const string EverySyncSignatureMap =
         "Every successful sync writes the resulting per-table signature map in the same transaction: " +
@@ -66,9 +70,38 @@ public class SalesAvailabilityDocsTests
             SalesMd,
             StringComparison.Ordinal);
         Assert.Contains(
-            "Blank/NULL type values and keys missing from the master are unknown and excluded from this line",
+            "Blank/NULL type values and keys missing from the master are unknown and excluded from this card",
             SalesMd,
             StringComparison.Ordinal);
+        Assert.DoesNotContain("excluded from this line", SalesMd, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Overview_docs_call_the_non_pharmacy_figure_a_card_not_a_line()
+    {
+        // Owner UAT round 2 U2: the non-pharmacy presentation is a card; the old "line" wording
+        // is gone from the Overview descriptions.
+        Assert.Contains("the one short non-pharmacy card", Api, StringComparison.Ordinal);
+        Assert.DoesNotContain("the one short non-pharmacy line", Api, StringComparison.Ordinal);
+
+        Assert.Contains("active/top pharmacies and the non-pharmacy card only", SourceMap, StringComparison.Ordinal);
+        Assert.DoesNotContain("active/top pharmacies and the non-pharmacy line only", SourceMap, StringComparison.Ordinal);
+
+        Assert.Contains("the Overview shows the server-computed `nonPharmacyNet` card", DeployReadme, StringComparison.Ordinal);
+        Assert.DoesNotContain("`nonPharmacyNet` line", DeployReadme, StringComparison.Ordinal);
+
+        Assert.Contains("non-pharmacy net-sales card (`nonPharmacyNet`)", Changelog, StringComparison.Ordinal);
+        Assert.Contains("the with-tax card, non-pharmacy card", Changelog, StringComparison.Ordinal);
+        Assert.DoesNotContain("non-pharmacy net-sales line", Changelog, StringComparison.Ordinal);
+        Assert.DoesNotContain("with-tax card, non-pharmacy line", Changelog, StringComparison.Ordinal);
+
+        Assert.Contains("with-tax total and the non-pharmacy card", SalesMd, StringComparison.Ordinal);
+        Assert.DoesNotContain("with-tax total and the non-pharmacy line", SalesMd, StringComparison.Ordinal);
+        Assert.Contains("excluded from this card", SalesMd, StringComparison.Ordinal);
+        Assert.DoesNotContain("excluded from this line", SalesMd, StringComparison.Ordinal);
+
+        Assert.Contains("one short non-pharmacy share card with an amount or reason", Quickstart, StringComparison.Ordinal);
+        Assert.DoesNotContain("non-pharmacy share line", Quickstart, StringComparison.Ordinal);
     }
 
     [Fact]

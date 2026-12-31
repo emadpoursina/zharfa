@@ -81,7 +81,7 @@ Overview sales section shows:
 - net sales without tax card (unchanged label «فروش خالص»),
 - a separate clearly labelled with-tax card (e.g. «فروش با احتساب ارزش افزوده»), never labelled
   net sales, unavailable with reason when null,
-- the one short non-pharmacy line (e.g. «سهم مشتریان غیرداروخانه از فروش خالص» with amount or
+- the one short non-pharmacy card (e.g. «سهم مشتریان غیرداروخانه از فروش خالص» with amount or
   unavailable text + reason),
 - VAT card from header tax; active/top pharmacies from the pharmacy-kind rule; new reason
   `resync-required` with a Persian explanation;

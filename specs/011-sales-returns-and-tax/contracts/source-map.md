@@ -108,7 +108,7 @@ Reject the map (`source-map-invalid`) when any holds:
   sync warning naming logical items; a skipped `salesReturnLine` blanks net/gross/returns/
   discounts and dependents (never net sales without returns); missing `tax` blanks only VAT and
   with-tax; missing `customerTypes`/`pharmacy.type` or unusable header `pharmacyKey` blanks
-  active/top pharmacies and the non-pharmacy line only.
+  active/top pharmacies and the non-pharmacy card only.
 
 ## Old-map compatibility
 

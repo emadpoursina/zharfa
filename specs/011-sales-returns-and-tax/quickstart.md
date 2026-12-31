@@ -455,7 +455,7 @@ simulator step proves a NULL-price return line is rejected as `amount-invalid` a
 imported as zero. Manager UI (browser, RTL Persian):
 Overview sales section shows net sales without tax and a separate clearly labelled with-tax
 card (not labelled net sales), VAT card with invoice/return split, one short non-pharmacy
-share line with an amount or reason, active pharmacies and top pharmacies obey the type rule,
+share card with an amount or reason, active pharmacies and top pharmacies obey the type rule,
 new reason `resync-required` renders in Persian, all figures use Persian digits/Rial/Jalali;
 every purchasing card/trend/top-list matches the Flow 2 snapshot; calendar/month change
 refetches.

@@ -218,7 +218,7 @@ docker compose -f deploy/docker-compose.yml run --rm api reconcile sales --month
   unavailable. Product-filter VAT is unavailable because header tax cannot be split by product.
 - **Customer type:** `pharmacy.type` + top-level `customerTypes.pharmacyValues` classify the customer master
   (pharmacy/other/staff). Only pharmacy-kind counts in active/top pharmacies; all kinds count in company totals;
-  the Overview shows the server-computed `nonPharmacyNet` line. Single-column customer/representative keys keep
+  the Overview shows the server-computed `nonPharmacyNet` card. Single-column customer/representative keys keep
   `pageColumn` optional (key paging fallback); a composite key requires a usable one.
 - **Data quality:** new issue type `sales-line-null-price` (12 types total) for non-cancelled invoice lines whose
   price/amount was NULL and was imported with quantity and zero amount; NULL quantity/product keep prior

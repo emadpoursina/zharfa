@@ -307,13 +307,6 @@ function SalesSection({ sales, month }: { sales: SalesOverview; month: string })
         />
       </div>
 
-      <p className="text-sm text-gray-700" data-figure="nonPharmacyNet">
-        <span className="font-medium">سهم مشتریان غیرداروخانه از فروش خالص: </span>
-        {sales.nonPharmacyNet === null
-          ? `${UNAVAILABLE_TEXT}${nonPharmacyReason ? ` (${REASON_TEXT[nonPharmacyReason] ?? nonPharmacyReason})` : ''}`
-          : `${faRialFromDecimal(sales.nonPharmacyNet)}`}
-      </p>
-
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <div className="xl:col-span-2">
           {/* The sales trend carries the sales title/summary, never the purchasing default (FR-021). */}
@@ -324,13 +317,28 @@ function SalesSection({ sales, month }: { sales: SalesOverview; month: string })
             ariaLabel={salesTrendSummary(sales.trend.length)}
           />
         </div>
-        <section className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs flex flex-col gap-2">
-          <h4 className="text-sm font-medium text-gray-600">تعداد داروخانه‌های فعال</h4>
-          <p className="text-2xl font-bold text-gray-900 tabular-nums">
-            {sales.activePharmacies === null ? UNAVAILABLE_TEXT : faNum(sales.activePharmacies)}
-          </p>
-          <p className="text-xs text-gray-500">داروخانه‌هایی که در این ماه حداقل یک سند فروش یا برگشت دارای ردیف کالا داشته‌اند.</p>
-        </section>
+        <div className="flex flex-col gap-4">
+          <section className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs flex flex-col gap-2">
+            <h4 className="text-sm font-medium text-gray-600">تعداد داروخانه‌های فعال</h4>
+            <p className="text-2xl font-bold text-gray-900 tabular-nums">
+              {sales.activePharmacies === null ? UNAVAILABLE_TEXT : faNum(sales.activePharmacies)}
+            </p>
+            <p className="text-xs text-gray-500">داروخانه‌هایی که در این ماه حداقل یک سند فروش یا برگشت دارای ردیف کالا داشته‌اند.</p>
+          </section>
+          <div data-figure="nonPharmacyNet">
+            <KpiCard
+              label="سهم مشتریان غیرداروخانه از فروش خالص"
+              value={sales.nonPharmacyNet}
+              note={
+                sales.nonPharmacyNet === null
+                  ? nonPharmacyReason
+                    ? REASON_TEXT[nonPharmacyReason] ?? nonPharmacyReason
+                    : undefined
+                  : 'فروش خالص به کارکنان و سایر مشتریان؛ در تعداد داروخانه‌های فعال و پنج داروخانه برتر نیامده است.'
+              }
+            />
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
