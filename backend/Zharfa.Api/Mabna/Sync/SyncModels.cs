@@ -122,6 +122,7 @@ public static class LogicalTables
     public const string SalesInvoice = "sales_invoice";
     public const string SalesReturn = "sales_return";
     public const string SalesLine = "sales_line";
+    public const string SalesReturnLine = "sales_return_line";
     public const string ReceivableDocument = "receivable_document";
     public const string ReceivableCheque = "receivable_cheque";
 
@@ -135,7 +136,7 @@ public static class LogicalTables
     /// </summary>
     public static readonly IReadOnlyList<string> SalesSyncOrder =
     [
-        Pharmacy, SalesRepresentative, SalesInvoice, SalesReturn, ReceivableDocument, SalesLine, ReceivableCheque,
+        Pharmacy, SalesRepresentative, SalesInvoice, SalesReturn, ReceivableDocument, SalesLine, SalesReturnLine, ReceivableCheque,
     ];
 }
 

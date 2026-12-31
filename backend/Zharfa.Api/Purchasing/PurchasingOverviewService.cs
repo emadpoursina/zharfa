@@ -305,7 +305,8 @@ public sealed class PurchasingOverviewService(
 
         return new SalesOverviewResult(
             DiscountBasis: null,
-            Totals: new SalesOverviewTotals(null, null, null, null, null, null, null),
+            Totals: new SalesOverviewTotals(null, null, null, null, null, null, null, null),
+            NonPharmacyNet: null,
             Comparison: null,
             Trend: trend,
             ActivePharmacies: null,

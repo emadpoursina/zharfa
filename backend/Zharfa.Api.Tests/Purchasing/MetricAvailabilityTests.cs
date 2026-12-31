@@ -487,4 +487,36 @@ public class MetricAvailabilityTests
         Assert.Equal(result[MetricAvailability.FigureNet], result[MetricAvailability.FigureTransactions]);
         Assert.Equal(MetricAvailability.SourceItemUnverified, result[MetricAvailability.FigureTransactions]);
     }
+
+    [Fact]
+    public void Release1PurchasingPath_availability_is_unchanged_by_the_sales_contract()
+    {
+        // The Release 1 example map alone: every purchasing figure stays available in demo.
+        var purchase = Map();
+        var baseline = MetricAvailability.Evaluate(purchase, isProduction: false, hasSucceededSync: true);
+        Assert.All(baseline.Values, reason => Assert.Null(reason));
+
+        // Adding the full sales contract (products, lines, tax, customer types) to the map does not
+        // change a single purchasing availability verdict or reason.
+        var mergedJson = File.ReadAllText(ExampleMapPath);
+        var purchaseObj = System.Text.Json.Nodes.JsonNode.Parse(mergedJson)!.AsObject();
+        var salesObj = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "example", "sales-source-map.example.json")))!.AsObject();
+        var entities = purchaseObj["entities"]!.AsObject();
+        foreach (var (name, entity) in salesObj["entities"]!.AsObject())
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        foreach (var top in new[] { "salesDiscountBasis", "productMaster", "customerTypes" })
+        {
+            purchaseObj[top] = salesObj[top]!.DeepClone();
+        }
+
+        var merged = SourceMap.Parse(purchaseObj.ToJsonString());
+        Assert.True(merged.IsValid, string.Join("; ", merged.Problems.Select(p => p.Code)));
+        var after = MetricAvailability.Evaluate(merged.Map, isProduction: false, hasSucceededSync: true);
+
+        Assert.Equal(baseline, after);
+    }
 }

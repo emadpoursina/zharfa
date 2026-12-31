@@ -16,40 +16,80 @@ intelligence layer **around** the existing operational system
   Windows shell, Docker Compose, read-only Mabna SQL Server connector, local
   AI (Ollama) with an opt-in cloud provider.
 - **Project rules:** [`AGENTS.md`](AGENTS.md).
-- **Workflow:** work is filed as cards on the `zharfa` Hermes Kanban board.
+- **Workflow:** development happens in Claude Code, following the spec/plan/tasks workflow and its reviews for each feature.
 
 Demo installs run on synthetic demonstration data, labeled as such.
 Production installs read real Mabna data through a read-only sync and never
 write to Mabna; development uses the offline simulator in `deploy/mabna-sim/`.
 
-## Release 2, Phase 8: Real Sales Data
+## Release 2, Phase 8: Real Sales Data (finished by specs 011)
 
-- **Sales sync (F34):** the same safe, read-only sync now also copies the seven Release 2 source items —
-  sales invoices, sales returns, sales lines, pharmacies (customers), sales representatives, receivable
-  documents and receivable cheques — into the reporting copy. The Data sync page shows per-table row
-  counts for all of them; a failed run keeps every previously synced table. Until the on-site visit
-  confirms each item, every sales figure that needs it reads «داده در دسترس نیست» (production never
-  uses a `candidate`/`unknown` item).
+- **Sales sync (F34):** the same safe, read-only sync copies the seven Release 2 source items plus the
+  `salesReturnLine` entity — sales invoices, sales returns, sales invoice lines (`salesLine`, invoice
+  only), sales return lines (`salesReturnLine`, from the shared inventory-line table that Release 1
+  `purchaseLine` also reads), pharmacies (customers), sales representatives, receivable documents and
+  receivable cheques — into the reporting copy. Return lines attach only to returns and invoice lines
+  only to invoices even when a key collides; foreign rows in the shared inventory-line table are
+  skipped without rejects; not-final returns (document number 0 or empty) are excluded by the map
+  filter; returns have no representative and include unusual types and returns without an original
+  invoice link. The Data sync page shows separate row counts including `sales_line` and
+  `sales_return_line`; a failed run keeps every previously synced table. Production uses only
+  `confirmed`/`corrected` map items and shows «داده در دسترس نیست» otherwise.
+- **Header tax and with-tax total:** tax is one header-level amount on the invoice and return headers
+  (no usable line-level tax; the retired `salesLine.vat` is ignored). VAT = invoice header tax − return
+  header tax; with-tax total = net sales + VAT, shown on the Overview in a separate clearly labelled
+  card while net sales stays excluding tax. A mapped NULL header tax is zero; unmapped/unverified tax
+  makes only VAT and the with-tax total unavailable. Product-filter VAT is unavailable because header
+  tax cannot be split by product.
+- **Customer type:** the customer master carries a type code (pharmacy, other, staff) and the map
+  records `pharmacy.type` plus `customerTypes.pharmacyValues`; only pharmacy-kind customers count in
+  active and top pharmacies, all kinds count in company totals, and the Overview shows one
+  server-computed non-pharmacy net-sales line. Single-column customer and representative keys keep an
+  optional `pageColumn` (fallback to key paging), while only a composite key requires one.
 - **Overview (F19 AC1):** next to the unchanged purchasing figures, the Manager sees net sales, the
   comparison with the previous Jalali month, a 12-month sales trend, active pharmacies and the top 5
-  pharmacies and products by net sales, with the last-sync time and per-figure availability notes.
+  pharmacies and products by net sales, the with-tax total, the non-pharmacy line, last-sync time and
+  per-figure availability notes (including `resync-required`).
 - **One definition (F35):** [`docs/metrics/sales.md`](docs/metrics/sales.md) — net sales = invoices −
-  returns, net of line and document discounts, excluding VAT, by document date; gross, returns,
-  discounts and VAT are separate figures and net sales may be negative. The pre-discount amount is
-  derived (gross + discounts), never a stored field, and nothing is labelled profit or margin.
+  returns, net of line and header document discounts (`lineAndDocument`), excluding tax, by document
+  date; returns count in the month goods come back; cancelled rule `none`; amounts in Rial; purchases
+  and sales share one product master. Gross sales, returns, discounts, VAT, with-tax total and the
+  non-pharmacy line are separate figures and net sales may be negative. A pre-discount figure, when
+  needed, is computed server-side and is invoice-only (invoice line amounts before discounts plus
+  invoice line and document discounts; return discounts never enter it) and is never derived as
+  `gross + discounts`; it is never a stored field, and nothing is labelled profit or margin.
 - **Reconciliation:** `reconcile sales --month YYYY-MM [--pharmacy <key> | --product <key>]
-  [--basis line|lineAndDocument] [--show-amounts]` compares the system's totals with the same query
-  on the source data, metric by metric. A mismatch blocks sign-off — and for sales an unavailable
-  metric blocks it too. `Sales__DiscountBasis` (optional) defaults to the map's sales basis.
-- **Data quality:** four stable Release 2 issue types (sales line without a known product; sales
-  document without a known pharmacy, covering its lines; receivable document/cheque without a known
-  pharmacy), cancelled rows excluded, beside the unchanged seven purchasing types.
-- **Candidate mapping and the visit:** the off-site candidate map is prepared from the 2026-11 schema
-  capture and lives gitignored under `deploy/mabna-config/`; the committed `Sim*` example map/allowlist
-  (`deploy/mabna-sim/example/`) feeds the simulator/demo install only, and a production configuration
-  pointing at it is refused. Checklist §7.9 and the visit runbook cover the on-site verification of all
-  seven items plus the Release 1 leftovers (§7.7, §7.8, one-month vendor-balance reconcile); the
-  on-site exit criteria stay unticked until that visit.
+  [--basis line|lineAndDocument] [--show-amounts]` independently reads invoice lines from `salesLine`,
+  return lines from `salesReturnLine` and tax from the headers, and compares `net`, `gross`,
+  `returns`, `discounts` and `vat` exactly with the system totals. A mismatch blocks sign-off; an
+  unavailable metric (including product-filter VAT) is recorded unavailable, is not a pass and exits
+  non-zero. `Sales__DiscountBasis` (optional) defaults to the map's sales basis.
+- **Data quality:** five stable Release 2 issue types — the four earlier ones plus
+  `sales-line-null-price` for a non-cancelled invoice line whose price/amount was NULL and was
+  imported with its quantity and a zero amount (return lines stay strict; NULL quantity/product keep
+  existing behavior) — cancelled rows excluded, beside the unchanged seven purchasing types (12
+  total).
+- **Migration and stale copy:** `db/migrations/0015_sales_returns_and_tax.sql` (forward-only,
+  idempotent) adds header tax, `sales_return_line`, `pharmacy.type_value`, the
+  `sales_copy_format` marker and one deterministic per-table fully-read `signatures` jsonb value
+  (source column names never exposed), and rebuilds the sales functions/fingerprint. Map reasons
+  always win; a missing/stale marker treats saved signatures as never read, and a usable item
+  whose signature is missing or differs gives `resync-required` only for the figures that depend
+  on it. Every successful sync writes the resulting per-table signature map in the same
+  transaction (removing signatures of tables not in the current mapping, keeping incremental
+  signatures, replacing fully-read ones), including when no table was fully read and for a map
+  with no sales entity (empty map, no failure), and sets format 2 only when at least one sales
+  entity is mapped and every mapped sales entity has a recorded full load; failure rolls back
+  data, signatures and marker. It forces a full read only when the marker is stale/missing or a
+  mapped/read entity's signature differs; after a successful full read nothing is forced.
+- **Candidate mapping and the visit:** the off-site candidate map lives gitignored under
+  `deploy/mabna-config/`; the committed `Sim*` example map/allowlist (`deploy/mabna-sim/example/`)
+  reproduces the verified shapes and feeds the simulator/demo install only, and a production
+  configuration pointing at it is refused. The 2026-12-28/30 verified logical statuses and accounting
+  answers are recorded in `specs/010-real-sales-data/source-verification.md`; the live map stays
+  `candidate` until owner approval and the production-mode real-month reconcile remains the pending
+  owner step. Checklist §7.9 covers the on-site verification plus the Release 1 leftovers (§7.7,
+  §7.8, one-month vendor-balance reconcile); the on-site exit criteria stay unticked until that visit.
 
 ## Release 1, Phase 1: Real Purchase Data
 

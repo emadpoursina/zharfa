@@ -335,9 +335,9 @@ public class MabnaConnectorRefusalTests
     {
         var entries = MabnaObjectPolicy.LoadEntries(new MabnaSourceOptions { AllowlistFile = SalesExampleAllowlistPath }).ToList();
 
-        // Six made-up Sim* objects: the six physical tables of the seven Release 2 entities
-        // (dbo.SimSalesDoc holds both the invoice and the return, filtered by SimDocKind).
-        Assert.Equal(6, entries.Count);
+        // Eight made-up Sim* objects: the sales objects plus the shared inventory header/line
+        // objects (dbo.SimInvDoc/dbo.SimInvDocItem) also used by salesReturn/salesReturnLine.
+        Assert.Equal(8, entries.Count);
         Assert.All(entries, e => Assert.StartsWith("dbo.Sim", e, StringComparison.Ordinal));
         Assert.All(entries, e => Assert.False(MabnaObjectPolicy.IsExcluded(e.Split('.')[^1])));
     }

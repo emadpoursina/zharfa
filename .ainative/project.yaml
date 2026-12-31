@@ -13,7 +13,9 @@
 # Spec 008 adds unit suites under VendorFinancials/* and updated Ai/* for vendor financial tools and availability.
 # Spec 010 (Release 2 Phase 8) adds its unit suites in the SAME existing backend/Zharfa.Api.Tests project
 # (Sync/Sales*, Purchasing/Sales*, DataQuality and guard extensions) — no new test project or packages;
-# do not add one. The simulator end-to-end flows stay with the tester's quickstart.
+# do not add one. Spec 011 (Sales Returns and Header Tax) adds its unit suites to the SAME existing
+# backend/Zharfa.Api.Tests project (migration/fingerprint, source-map, mapper and sync/mapping tests);
+# no new test project or packages are added. The simulator end-to-end flows stay with the tester's quickstart.
 # The Docker stack, Mabna simulator, and HTTP/UI proof are exercised by the tester's
 # quickstart flows (specs/008-vendor-financials/quickstart.md), not here. Do not add
 # GPU or Ollama to validation_commands.
@@ -30,5 +32,8 @@ validation_commands:
   # Desktop shell (WPF + WebView2, net10.0-windows): compiles on any OS via
   # EnableWindowsTargeting; running requires Windows + WebView2 Runtime.
   - PATH="$HOME/.dotnet:$PATH" DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 dotnet build desktop/Zharfa.Desktop/Zharfa.Desktop.csproj
-  # Backend unit tests (xunit, specs 002 through 008): pure logic only, no database or network.
-  - PATH="$HOME/.dotnet:$PATH" DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 dotnet test backend/Zharfa.Api.Tests/Zharfa.Api.Tests.csproj
+  # Backend unit tests (xunit, specs 002 through 011): pure logic only, no database or network.
+  # Invariant globalization is deliberately NOT set on dotnet test: Microsoft.Data.SqlClient
+  # (used by MabnaConnectivityTests) does not support invariant globalization, while the two
+  # dotnet build commands above still need it on this host (no libicu, no root to install it).
+  - PATH="$HOME/.dotnet:$PATH" dotnet test backend/Zharfa.Api.Tests/Zharfa.Api.Tests.csproj

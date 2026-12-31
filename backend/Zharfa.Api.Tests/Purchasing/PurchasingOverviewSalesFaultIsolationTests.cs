@@ -38,10 +38,15 @@ public class PurchasingOverviewSalesFaultIsolationTests
         Assert.Null(result.Totals.Vat);
         Assert.Null(result.Totals.VatInvoice);
         Assert.Null(result.Totals.VatReturn);
+        Assert.Null(result.Totals.WithTax);
+        Assert.Null(result.NonPharmacyNet);
         Assert.Null(result.Comparison);
         Assert.Null(result.ActivePharmacies);
         Assert.Null(result.TopPharmacies);
         Assert.Null(result.TopProducts);
+        Assert.Contains(result.Unavailable,
+            u => u.Figure == SalesMetricAvailability.FigureNonPharmacyNet &&
+                 u.Reason == SalesMetricAvailability.SectionFault);
 
         // The trend window is present but fully unavailable (12 months, no net).
         Assert.Equal(SalesOverviewService.TrendMonths, result.Trend.Count);
@@ -57,7 +62,8 @@ public class PurchasingOverviewSalesFaultIsolationTests
     {
         var section = new SalesOverviewResult(
             DiscountBasis: "line",
-            Totals: new SalesOverviewTotals("1000.0000", "1200.0000", "200.0000", "50.0000", "90.0000", "100.0000", "10.0000"),
+            Totals: new SalesOverviewTotals("1000.0000", "1200.0000", "200.0000", "50.0000", "90.0000", "100.0000", "10.0000", "1090.0000"),
+            NonPharmacyNet: "150.0000",
             Comparison: null,
             Trend: [],
             ActivePharmacies: 7,
@@ -105,5 +111,18 @@ public class PurchasingOverviewSalesFaultIsolationTests
         // regression this task fixes (the wrapper lambda still names sales.GetAsync).
         Assert.Contains("GetSalesSectionAsync(", text);
         Assert.Contains("catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)", text);
+    }
+
+    [Fact]
+    public void Release1PurchasingPath_sales_fault_isolation_keeps_purchasing_unchanged()
+    {
+        // The guarded wrapper is still the only sales call site; a sales fault degrades sales only.
+        var text = File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "sources", "PurchasingOverviewService.cs"));
+        Assert.Contains("GetSalesSectionAsync(", text);
+        Assert.Contains("FaultedSalesSection(month)", text);
+        Assert.Contains("catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)", text);
+        Assert.DoesNotContain("mabna.fn_sales_totals", text);
+        Assert.Contains("mabna.fn_purchase_totals(", text);
     }
 }

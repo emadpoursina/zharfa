@@ -18,6 +18,7 @@ public sealed record SalesMasterSource(
     string? Name,
     string? Code,
     string? Active,
+    string? Type,
     IReadOnlyList<MabnaFilter> Filters,
     ChangeMarker Change,
     IReadOnlyList<string> Columns);
@@ -38,6 +39,7 @@ public sealed record SalesDocumentSource(
     string DateColumn,
     string DateFormat,
     string? DocDiscount,
+    string? Tax,
     string? CancelledColumn,
     object? CancelledValue,
     IReadOnlyList<MabnaFilter> Filters,
@@ -60,6 +62,24 @@ public sealed record SalesLineSource(
     string GrossSign,
     string? LineDiscount,
     string? Vat,
+    ChangeMarker Change,
+    IReadOnlyList<string> Columns);
+
+/// <summary>
+/// Sales return line (entity <c>salesReturnLine</c>): its own source on the shared inventory-line
+/// table. Return lines are read per the map's strategy and linked only to return headers; the amount
+/// is <c>quantity x verified price</c> via <c>grossAmount.multiply</c>.
+/// </summary>
+public sealed record SalesReturnLineSource(
+    string Object,
+    string Key,
+    IReadOnlyList<string> KeyColumns,
+    IReadOnlyList<string> DocumentKey,
+    string? ProductKey,
+    string? Quantity,
+    IReadOnlyList<string> Gross,
+    string GrossSign,
+    string? LineDiscount,
     ChangeMarker Change,
     IReadOnlyList<string> Columns);
 
@@ -124,6 +144,7 @@ public sealed class SalesMapping
         SalesInvoice = BuildDocument(map.SalesInvoice, "salesInvoice", InvoiceDocType);
         SalesReturn = BuildDocument(map.SalesReturn, "salesReturn", ReturnType);
         SalesLine = BuildLine(map.SalesLine);
+        SalesReturnLine = BuildReturnLine(map.SalesReturnLine);
         ReceivableDocument = BuildReceivableDocument(map.ReceivableDocument);
         ReceivableCheque = BuildReceivableCheque(map.ReceivableCheque);
 
@@ -136,6 +157,18 @@ public sealed class SalesMapping
         ProductMasterShared = map.ProductMaster?.Shared;
         ProductMasterStatus = map.ProductMaster?.Status;
         IsProductMasterUsable = SourceMap.IsStatusUsable(ProductMasterStatus, isProduction);
+
+        CustomerTypesValues = map.CustomerTypes?.PharmacyValues is { } values
+            ? values.ToArray()
+            : Array.Empty<string>();
+        CustomerTypesStatus = map.CustomerTypes?.Status;
+        IsCustomerTypesUsable = map.CustomerTypes is { ShapeInvalid: false } customerTypes &&
+            SourceMap.IsStatusUsable(customerTypes.Status, isProduction) &&
+            customerTypes.PharmacyValues.Count > 0;
+
+        IsPharmacyTypeUsable = SourceMap.IsUsable(map.Pharmacy?.Type, isProduction);
+        IsInvoiceTaxUsable = SourceMap.IsUsable(map.SalesInvoice?.Tax, isProduction);
+        IsReturnTaxUsable = SourceMap.IsUsable(map.SalesReturn?.Tax, isProduction);
     }
 
     public bool IsProduction { get; }
@@ -154,6 +187,9 @@ public sealed class SalesMapping
 
     /// <summary>Sales line, or null when absent/unusable in this data mode.</summary>
     public SalesLineSource? SalesLine { get; }
+
+    /// <summary>Sales return line, or null when absent/unusable in this data mode.</summary>
+    public SalesReturnLineSource? SalesReturnLine { get; }
 
     /// <summary>Receivable document header, or null when absent/unusable in this data mode.</summary>
     public ReceivableDocumentSource? ReceivableDocument { get; }
@@ -187,6 +223,24 @@ public sealed class SalesMapping
 
     /// <summary>True when the shared-master decision is usable in this data mode (top products).</summary>
     public bool IsProductMasterUsable { get; }
+
+    /// <summary>Normalized pharmacy-kind values from <c>customerTypes.pharmacyValues</c>.</summary>
+    public IReadOnlyList<string> CustomerTypesValues { get; }
+
+    /// <summary>Map <c>customerTypes.status</c>.</summary>
+    public string? CustomerTypesStatus { get; }
+
+    /// <summary>True when customer type classification is usable in this data mode.</summary>
+    public bool IsCustomerTypesUsable { get; }
+
+    /// <summary>True when <c>pharmacy.type</c> is usable in this data mode.</summary>
+    public bool IsPharmacyTypeUsable { get; }
+
+    /// <summary>True when <c>salesInvoice.tax</c> is usable in this data mode.</summary>
+    public bool IsInvoiceTaxUsable { get; }
+
+    /// <summary>True when <c>salesReturn.tax</c> is usable in this data mode.</summary>
+    public bool IsReturnTaxUsable { get; }
 
     /// <summary>Usable column name of a field, or null when the field is absent or not usable.</summary>
     public string? UsableColumn(SourceMapField? field) =>
@@ -244,10 +298,11 @@ public sealed class SalesMapping
             UsableColumn(entity.Name),
             UsableColumn(entity.Code),
             UsableColumn(entity.Active),
+            UsableColumn(entity.Type),
             filters,
             change,
             Distinct([.. keyColumns, page, UsableColumn(entity.Name), UsableColumn(entity.Code),
-                      UsableColumn(entity.Active), ChangeColumnFor(change)]));
+                      UsableColumn(entity.Active), UsableColumn(entity.Type), ChangeColumnFor(change)]));
     }
 
     private SalesDocumentSource? BuildDocument(SourceMapEntity? entity, string name, string docType)
@@ -278,6 +333,8 @@ public sealed class SalesMapping
         var (keyColumns, page) = keys.Value;
         var cancelled = CancelledRule(entity!.Cancelled, IsProduction);
         var change = BuildChange(entity!);
+        // Returns have no representative of their own; an old map's representativeKey is ignored.
+        var representativeKey = docType == ReturnType ? null : UsableColumn(entity.RepresentativeKey);
         return new SalesDocumentSource(
             entity.Object!,
             page,
@@ -285,16 +342,17 @@ public sealed class SalesMapping
             docType,
             UsableColumn(entity.Number),
             UsableColumn(entity.PharmacyKey),
-            UsableColumn(entity.RepresentativeKey),
+            representativeKey,
             dateColumn,
             entity.Date?.Format ?? SourceDateParser.JalaliTextFormat,
             UsableColumn(entity.DocDiscount),
+            UsableColumn(entity.Tax),
             cancelled?.Column,
             cancelled?.Value,
             filters,
             change,
             Distinct([.. keyColumns, page, UsableColumn(entity.Number), UsableColumn(entity.PharmacyKey),
-                      UsableColumn(entity.RepresentativeKey), dateColumn, UsableColumn(entity.DocDiscount),
+                      representativeKey, dateColumn, UsableColumn(entity.DocDiscount), UsableColumn(entity.Tax),
                       cancelled?.Column, ChangeColumnFor(change)]));
     }
 
@@ -325,6 +383,7 @@ public sealed class SalesMapping
 
         var (keyColumns, page) = keys.Value;
         var change = BuildChange(entity!);
+        // salesLine.vat is retired: parsed for old maps, never read or included in the read columns.
         return new SalesLineSource(
             entity.Object!,
             page,
@@ -335,11 +394,54 @@ public sealed class SalesMapping
             gross,
             entity.GrossAmount?.AmountSign ?? "asIs",
             UsableColumn(entity.LineDiscount),
-            UsableColumn(entity.Vat),
+            null,
             change,
             Distinct([.. keyColumns, page, .. documentKey, UsableColumn(entity.ProductKey),
                       UsableColumn(entity.Quantity), .. gross, UsableColumn(entity.LineDiscount),
-                      UsableColumn(entity.Vat), ChangeColumnFor(change)]));
+                      ChangeColumnFor(change)]));
+    }
+
+    private SalesReturnLineSource? BuildReturnLine(SourceMapEntity? entity)
+    {
+        if (entity is null || !SourceMap.IsUsable(entity, IsProduction))
+        {
+            return null;
+        }
+
+        var keys = KeyAndPage(entity!, "salesReturnLine");
+        if (keys is null)
+        {
+            return null;
+        }
+
+        var documentKey = UsableColumns(entity.DocumentKey);
+        if (documentKey is null)
+        {
+            return null;
+        }
+
+        var gross = UsableColumns(entity.GrossAmount);
+        if (gross is null)
+        {
+            return null;
+        }
+
+        var (keyColumns, page) = keys.Value;
+        var change = BuildChange(entity!);
+        return new SalesReturnLineSource(
+            entity.Object!,
+            page,
+            keyColumns,
+            documentKey,
+            UsableColumn(entity.ProductKey),
+            UsableColumn(entity.Quantity),
+            gross,
+            entity.GrossAmount?.AmountSign ?? "asIs",
+            UsableColumn(entity.LineDiscount),
+            change,
+            Distinct([.. keyColumns, page, .. documentKey, UsableColumn(entity.ProductKey),
+                      UsableColumn(entity.Quantity), .. gross, UsableColumn(entity.LineDiscount),
+                      ChangeColumnFor(change)]));
     }
 
     private ReceivableDocumentSource? BuildReceivableDocument(SourceMapEntity? entity)

@@ -27,6 +27,7 @@ const REASON_TEXT: Record<string, string> = {
   'source-item-unmapped': 'منبع داده این مورد نگاشت نشده است',
   'no-previous-data': 'ماه قبل پیش از نخستین ماه همگام‌سازی‌شده است',
   'sales-section-fault': 'خطایی در محاسبه ارقام فروش رخ داد',
+  'resync-required': 'داده‌های فروش پیش از این قواعد همگام‌سازی شده‌اند؛ همگام‌سازی کامل لازم است',
 };
 
 const FIGURE_TEXT: Record<string, string> = {
@@ -48,10 +49,12 @@ const SALES_FIGURE_TEXT: Record<string, string> = {
   returns: 'برگشت از فروش',
   discounts: 'تخفیف‌های فروش',
   vat: 'ارزش افزوده فروش',
+  withTax: 'فروش با احتساب ارزش افزوده',
   comparison: 'مقایسه با ماه قبل',
   trend: 'روند ۱۲ ماهه فروش',
   activePharmacies: 'تعداد داروخانه‌های فعال',
   topPharmacies: 'پنج داروخانه برتر',
+  nonPharmacyNet: 'سهم مشتریان غیرداروخانه از فروش خالص',
   topProducts: 'پنج کالای پرفروش',
 };
 
@@ -248,6 +251,7 @@ export function OverviewPurchasing({ serverJalaliToday, onOpenVendor, showLink }
  * each figure «داده در دسترس نیست» with its reason when its source items are unavailable.
  */
 function SalesSection({ sales, month }: { sales: SalesOverview; month: string }) {
+  const nonPharmacyReason = sales.unavailable.find((item) => item.figure === 'nonPharmacyNet')?.reason ?? null;
 
   return (
     <section className="space-y-4 border-t border-gray-200 pt-6" aria-label="فروش">
@@ -273,7 +277,7 @@ function SalesSection({ sales, month }: { sales: SalesOverview; month: string })
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <KpiCard
           label="فروش خالص"
           value={sales.totals.net}
@@ -293,8 +297,13 @@ function SalesSection({ sales, month }: { sales: SalesOverview; month: string })
           note={
             sales.totals.vatInvoice === null || sales.totals.vatReturn === null
               ? undefined
-              : `فاکتورها ${faRialFromDecimal(sales.totals.vatInvoice)} · برگشت ${faRialFromDecimal(sales.totals.vatReturn)}`
+              : `مالیات فاکتورها ${faRialFromDecimal(sales.totals.vatInvoice)} · مالیات برگشت ${faRialFromDecimal(sales.totals.vatReturn)}`
           }
+        />
+        <KpiCard
+          label="فروش با احتساب ارزش افزوده"
+          value={sales.totals.withTax}
+          note="فروش خالص به‌علاوه ارزش افزوده (مالیات سطح سند)"
         />
       </div>
 
@@ -308,13 +317,28 @@ function SalesSection({ sales, month }: { sales: SalesOverview; month: string })
             ariaLabel={salesTrendSummary(sales.trend.length)}
           />
         </div>
-        <section className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs flex flex-col gap-2">
-          <h4 className="text-sm font-medium text-gray-600">تعداد داروخانه‌های فعال</h4>
-          <p className="text-2xl font-bold text-gray-900 tabular-nums">
-            {sales.activePharmacies === null ? UNAVAILABLE_TEXT : faNum(sales.activePharmacies)}
-          </p>
-          <p className="text-xs text-gray-500">داروخانه‌هایی که در این ماه حداقل یک سند فروش یا برگشت دارای ردیف کالا داشته‌اند.</p>
-        </section>
+        <div className="flex flex-col gap-4">
+          <section className="bg-white border border-gray-200 rounded-xl p-5 shadow-xs flex flex-col gap-2">
+            <h4 className="text-sm font-medium text-gray-600">تعداد داروخانه‌های فعال</h4>
+            <p className="text-2xl font-bold text-gray-900 tabular-nums">
+              {sales.activePharmacies === null ? UNAVAILABLE_TEXT : faNum(sales.activePharmacies)}
+            </p>
+            <p className="text-xs text-gray-500">داروخانه‌هایی که در این ماه حداقل یک سند فروش یا برگشت دارای ردیف کالا داشته‌اند.</p>
+          </section>
+          <div data-figure="nonPharmacyNet">
+            <KpiCard
+              label="سهم مشتریان غیرداروخانه از فروش خالص"
+              value={sales.nonPharmacyNet}
+              note={
+                sales.nonPharmacyNet === null
+                  ? nonPharmacyReason
+                    ? REASON_TEXT[nonPharmacyReason] ?? nonPharmacyReason
+                    : undefined
+                  : 'فروش خالص به کارکنان و سایر مشتریان؛ در تعداد داروخانه‌های فعال و پنج داروخانه برتر نیامده است.'
+              }
+            />
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

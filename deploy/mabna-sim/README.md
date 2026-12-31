@@ -462,7 +462,9 @@ a cheque without a pharmacy (`receivable-document-unknown-pharmacy`, `receivable
 record 30 is the **control**: a cancelled receivable document without a pharmacy, which the rules must never flag
 (cancelled rows are excluded; the manifest lists it as a control row, not a count). A purchasing-only map (no sales
 entities) skips records 24–30 and keeps the exact Release 1 counts. The existing seven issue types and their counts
-are unchanged either way.
+are unchanged either way; `sales-line-unknown-product` is the same issue type for invoice and return lines,
+and the example seed also carries a final return line with no product, so the baseline count for that type
+includes it.
 
 Counts rise by the manifest's expected numbers above after the next sync — for `duplicate-records` that rise is 3, not
 2: the rules keep only the lowest row of each duplicate group, and both payment clones (records 21 and 23 share the
@@ -474,25 +476,28 @@ sync the page returns to the baseline.
 The `generated/` folder is gitignored: the scripts and their output never enter the repository, and Zharfa itself never
 runs them. Use the simulator only; the scripts are for the offline development database.
 
-## Phase 8 sales scenario (spec 010)
+## Phase 8 sales scenario (spec 010, finished by spec 011)
 
 Synthetic sales and receivables data for the sales sync, `reconcile sales`, the Overview sales section and the
-Release 2 data-quality rules (quickstart Flows 1–10 of `specs/010-real-sales-data`). All names are made up
-(`Sim*`); no real row, pharmacy name or amount is ever read or embedded.
+Release 2 data-quality rules (quickstart Flows 1–10 of `specs/010-real-sales-data` and `specs/011-sales-returns-and-tax`).
+All names are made up (`Sim*`); no real row, pharmacy name or amount is ever read or embedded.
 
-**Tracked example (fully offline).** `example/schema-capture.example.txt` now carries the seven Release 2 roots
-as six made-up tables (`dbo.SimPharmacy`, `dbo.SimRepresentative`, `dbo.SimSalesDoc` — one table for the
-invoice/return entities, filtered by `SimDocKind` 21/22 —, `dbo.SimSalesItem`, `dbo.SimReceivableDoc`,
-`dbo.SimReceivableCheque`) with the columns the committed example map
-(`example/sales-source-map.example.json`) maps, including a `SimRowVer` `timestamp` column so the rowversion
-strategy is exercised (SQL Server fills it; the seed never inserts it), **plus the five Release 1
-product/purchase tables the merged map names** (`dbo.SimDrugGroup`, `dbo.SimProduct`, `dbo.SimInvDoc`,
-`dbo.SimRetDoc`, `dbo.SimInvDocItem` — the columns `example/purchase-source-map.example.json` maps), so a
-simulator built only from committed files serves both release sets (spec 010, T088: the merged map the demo/dev
-stack mounts no longer names objects the example capture lacks). The capture deliberately declares **no
-foreign key from the sales/receivables tables to `dbo.SimPharmacy`**: the demo cases below seed pharmacy keys
-that exist in no master (the unknown bucket the quality rules need), and a hard FK would reject those rows
-(Msg 547) — on the real source the unknown-key cases exist precisely because that reference is not enforced.
+**Tracked example (fully offline).** `example/schema-capture.example.txt` carries the Release 2 sales-side
+shapes with made-up `Sim*` names: `dbo.SimPharmacy` (single-column customer key, `SimPharmacyType` with the
+three made-up kinds and unique `SimPharmacyPage`), `dbo.SimRepresentative` (single-column key, unique
+`SimRepPage`), `dbo.SimSalesDoc` (invoice header only, composite key `SimDocYear`/`SimDocNo`/`SimDocSerial`,
+header tax `SimTax`, `SimRowVer`), `dbo.SimSalesItem` (invoice lines with composite document key, a NULL-price
+line and a NULL-quantity line), `dbo.SimReceivableDoc` and `dbo.SimReceivableCheque`. Sales return headers
+share the Release 1 inventory header object `dbo.SimInvDoc` (op filter, `SimDocNumber` `Ne 0` finality filter,
+`SimPharmacyId`, `SimTax`, `SimDocDisc`, composite key columns) and return lines live in the shared
+inventory-line object `dbo.SimInvDocItem` beside purchase lines (sales-side `SimLineId`, `SimProductId`,
+`SimLineDiscount`, `SimPrice`, placeholder `SimPlaceholderPrice`, composite document-key columns) — the
+unchanged purchase example columns/map stay as they are (`dbo.SimDrugGroup`, `dbo.SimProduct`, `dbo.SimInvDoc`,
+`dbo.SimRetDoc`, `dbo.SimInvDocItem`), so a simulator built only from committed files serves both release sets.
+The capture deliberately declares **no foreign key from the sales/receivables tables to `dbo.SimPharmacy`**: the
+demo cases below seed pharmacy keys that exist in no master (the unknown bucket the quality rules need), and a
+hard FK would reject those rows (Msg 547) — on the real source the unknown-key cases exist precisely because
+that reference is not enforced.
 `gen_schema.py` emits their DDL from the example capture, and `gen_seed.py --capture
 example/schema-capture.example.txt` seeds the demo cases below through the `SALES_EXAMPLE` hook (sales) and the
 `PURCHASE_EXAMPLE` hook (product master incl. the sales demo keys 501–503, purchase documents/lines with a
@@ -500,26 +505,42 @@ cancelled invoice and a later-dated return, one purchase dated in `1405/07` like
 `seedgen.py` (both keyed on those made-up names only — a real capture never carries them, so on-site
 generation is untouched; an unrecognised shape falls back to the generic filler):
 
-- pharmacies and representatives with Arabic ي/ك next to Persian ی/ک spellings;
-- invoices and returns dated `1403/12/30` and `1404/01/01` (month-edge dates; `SimDocDate` is the Jalali-int
-  `yyyymmdd` form the real capture stores);
-- a return dated in a later Jalali month than the invoice it returns, and a return with a document discount;
-- document and line discounts with VAT on the lines (basis `lineAndDocument` is the example map's candidate
-  `salesDiscountBasis`);
+- pharmacies and representatives with Arabic ي/ك next to Persian ی/ک spellings, three customer types
+  (`SimKindPharmacy`, `SimKindOther`, `SimKindStaff`) with non-pharmacy sales large enough to enter the top 5
+  if the pharmacy-kind rule were missing, plus one blank/NULL-type master row and one document key missing
+  from the master;
+- invoices and returns dated `1403/12/30` and `1404/01/01` (month-edge dates); return lines in the shared
+  inventory-line table beside purchase lines, including a line discount, an unusual-type return's line, a
+  return without an original-invoice link, and a return whose composite header key equals an unrelated
+  invoice's document key (collision);
+- a return dated in a later Jalali month than the invoice it returns, a return with a document discount, and
+  not-final returns (document number 0 or blank) that stay excluded by the `Ne 0` filter; returns carry no
+  representative;
+- header tax (`SimTax`) on invoice and return headers, placeholder price column beside the verified price,
+  and document + line discounts (`lineAndDocument` is the example map's candidate `salesDiscountBasis`);
+- NULL-price invoice lines (quantity non-null, amount/price NULL, imported at zero and flagged
+  `sales-line-null-price`) and a NULL-quantity line with a valid amount;
 - a cancelled receivable document and cheque (`SimIsCancelled = 1`; the sales headers use the `none` rule, so
   their "cancelled" case is a deleted document — the Flow 5 change script deletes one);
-- a sales line with no product and a sales document with no pharmacy (the `sales-line-unknown-product` and
-  `sales-document-unknown-pharmacy` quality rows), plus a document whose pharmacy key is missing from the
-  master (the unknown bucket) — the product keys the sales lines use (501–503) **exist in the seeded
-  `dbo.SimProduct` master**, so those lines resolve and the only unknown-product rows are the intended ones
-  (the line without a product and dq record 25's no-master clone);
+- a sales invoice line with no product, a final sales return line with no product, and a sales document
+  with no pharmacy (the `sales-line-unknown-product` and `sales-document-unknown-pharmacy` quality rows;
+  the unknown-product rule covers both invoice and return lines under the same issue type, and a
+  return-line example shows its document number, Jalali date, pharmacy, product and field «کالا»), plus a
+  document whose pharmacy key is missing from the master (the unknown bucket) — the product keys the sales
+  lines use (501–503) **exist in the seeded `dbo.SimProduct` master**, so those lines resolve and the only
+  unknown-product rows are the intended ones (the invoice line without a product, the final return line
+  without a product, and dq record 25's no-master clone);
 - receivable documents and cheques with a known pharmacy, without one, and with a key missing from the master
   (the `receivable-*-unknown-pharmacy` quality rows);
 - one empty Jalali month (1404/03) with no documents at all.
 
-The committed example map/allowlist is used only by the simulator/demo install: every item is
-`candidate`/`unknown`, so production treats them as unusable and a production configuration pointing at these
-`Sim*` objects/allowlist is refused (contracts/source-map.md, SourceMapGuardTests).
+The committed example map (`example/sales-source-map.example.json`) maps `salesReturnLine` onto
+`dbo.SimInvDocItem` with `grossAmount.multiply = [SimQuantity, SimPrice]` (never the placeholder column),
+invoice/return composite keys and `tax`, `salesReturn` op + `Ne 0` filters and no `representativeKey`,
+`salesLine` without `vat`, `pharmacy.type`/`pageColumn`, `salesRepresentative.pageColumn`, and top-level
+`customerTypes` (`pharmacyValues: ["SimKindPharmacy"]`); the allowlist covers the shared objects. Every item
+is `candidate`/`unknown`, so production treats them as unusable and a production configuration pointing at
+these `Sim*` objects/allowlist is refused (contracts/source-map.md, SourceMapGuardTests).
 
 **Full simulator (gitignored `generated/`, same pattern as the Phase 1–6 scenarios).** Add the candidate
 sales objects to `--roots` (they are real captured tables, so the closure pulls them and their FK parents) and
@@ -607,15 +628,25 @@ dotnet run --project backend/Zharfa.Api -- reconcile sales --month YYYY-MM --pha
 ```
 
 - The default basis comes from the map's sales-specific `salesDiscountBasis.value` (never the
-  purchasing basis); `--basis` overrides it for the run.
+  purchasing basis); `--basis` overrides it for the run. The confirmed basis is `lineAndDocument`.
+- The source side independently reads invoice headers and lines (`salesInvoice`, `salesLine`), return
+  headers and lines (`salesReturn`, `salesReturnLine` on the shared inventory-line table, foreign rows
+  skipped with no reject counting) and header tax from both headers via fresh guarded keyset-paged reads,
+  sharing no SQL with the system functions.
 - Metrics compared exactly: `net`, `gross`, `returns`, `discounts`, `vat`; each is logged as one
   `reconciliation_run` row with the filter kind (`none` / `pharmacy` for `--pharmacy` / `product`).
+  VAT = invoice header tax − return header tax. A product filter records `vat` unavailable because header
+  tax cannot be split by product; a pharmacy filter selects whole documents, so VAT is available.
+- A stale/missing synced-copy marker (migration `0015`) treats saved per-table fully-read signatures as
+  never read; map reasons win, and a usable item whose signature is missing or differs marks only its
+  dependent metrics unavailable with `resync-required` through the same evaluation as Overview. Every successful sync writes the resulting per-table signature map in the same transaction: it removes signatures for tables not in the current mapping, keeps incremental signatures and replaces fully-read ones; this includes when no table was fully read and for a map with no sales entity (empty map, no failure), and sets format 2 only when at least one sales entity is mapped and every mapped sales entity has a recorded full load; failure rolls back data, signatures and marker.
 - **Exit codes**: 0 all pass; 1 any mismatch **or any unavailable metric** — for sales an
-  unavailable metric blocks sign-off and the run outcome is not `pass`; 2 usage/config/error.
+  unavailable metric (including product-filter VAT) blocks sign-off and the run outcome is not `pass`;
+  2 usage/config/error.
 - A mismatch writes a `reconciliation.mismatch` audit row; in production the amounts stay on the
   screen/database unless `--show-amounts` is passed.
 - The repository records only pass/fail outcomes for the on-site run (no amounts, rows or real
-  names) in `specs/010-real-sales-data/source-verification.md`.
+  names) in `specs/010-real-sales-data/source-verification.md`; the live row stays pending the owner step.
 - `reconcile purchasing` and `reconcile vendor-balance` keep their Release 1 behavior (an
   unavailable metric alone still exits 0 for them).
 
@@ -623,10 +654,11 @@ dotnet run --project backend/Zharfa.Api -- reconcile sales --month YYYY-MM --pha
 
 `generated/src/sales-changes.sql` (gitignored, Sim* example names; rewrite with the candidate names
 from `deploy/mabna-config/sales-source-map.candidate.json` for the full simulator) seeds the added,
-edited and deleted sales rows of quickstart Flow 5: a new invoice with lines, a new return, an edited
-line amount (the `SimRowVer` rowversion column bumps itself), an edited document discount, a deleted
-recent return, the deleted lines of one document, **old-document deletions** dated more than 60 days
-before the run (the sync reads every header each run, so age must not matter), and one added
+edited and deleted sales rows of quickstart Flow 5: a new invoice with lines, a new return with lines in
+the shared inventory-line table, an edited line amount, an edited header tax and document discount, a
+deleted recent return, the deleted lines of one document, **old-document deletions** dated more than 60
+days before the run (the sync reads every header each run, so age must not matter), and one added
 receivable cheque without a pharmacy. Run it as `sa` inside the simulator only, then "Sync now" and
 compare `fn_sync_fingerprint()` against a fresh full load in a second empty database — incremental
-must equal full for every supported strategy. Zharfa itself never runs these scripts.
+must equal full for every supported strategy (the fingerprint hashes header tax, `sales_line.price_was_null`,
+pharmacy `type_value` and the new `sales_return_line` branch). Zharfa itself never runs these scripts.

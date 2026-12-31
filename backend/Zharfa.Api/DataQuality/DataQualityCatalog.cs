@@ -38,6 +38,9 @@ public static class DataQualityCatalog
     public const string ReceivableDocumentUnknownPharmacy = "receivable-document-unknown-pharmacy";
     public const string ReceivableChequeUnknownPharmacy = "receivable-cheque-unknown-pharmacy";
 
+    // Phase 8 finish (spec 011, US5): a sales-invoice line imported at zero because its price/amount was NULL.
+    public const string SalesLineNullPrice = "sales-line-null-price";
+
     /// <summary>S-DQ-NET: reason of the line-net-mismatch sub-check (contracts/api.md §9).</summary>
     public const string NetReason = "ستون مبلغ خالص ردیف در نقشهٔ منبع تأیید نشده است.";
     /// <summary>S-DQ-TOTAL: reason of the document-total-mismatch sub-check.</summary>
@@ -192,6 +195,13 @@ public static class DataQualityCatalog
             [ReportKeys.Receivables],
             [],
             null),
+        new IssueTypeInfo(
+            SalesLineNullPrice,
+            "ردیف فروش با قیمت خالی",
+            "ردیف سند فروشِ لغونشده که قیمت/مبلغ آن خالی بوده و با مقدار صفر و مقدار کالا ثبت شده است.",
+            [ReportKeys.OverviewSales],
+            [],
+            null),
     ];
 
     private static readonly IReadOnlyDictionary<string, string> FieldLabels = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -208,6 +218,7 @@ public static class DataQualityCatalog
         ["name"] = "نام کالا",
         ["amount"] = "مبلغ",
         ["pharmacy"] = "داروخانه",
+        ["price"] = "قیمت",
     };
 
     /// <summary>Persian label of a field code (data-model §3.3). An unknown code is returned as it is.</summary>

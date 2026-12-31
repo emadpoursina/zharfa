@@ -52,6 +52,7 @@ const TABLE_LABELS: Record<string, string> = {
   sales_invoice: 'فاکتورهای فروش',
   sales_return: 'برگشت از فروش',
   sales_line: 'ردیف‌های فروش',
+  sales_return_line: 'ردیف‌های برگشت از فروش',
   receivable_document: 'اسناد دریافتنی',
   receivable_cheque: 'چک‌های دریافتنی',
 };

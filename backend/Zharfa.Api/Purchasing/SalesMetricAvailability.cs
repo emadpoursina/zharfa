@@ -5,12 +5,12 @@ using System.Linq;
 using Zharfa.Api.Mabna.Sync;
 
 /// <summary>
-/// Per-figure sales metric availability (data-model.md §4, research R2). Which source items each
-/// sales figure depends on, and why it is unavailable. Reason codes reuse the Overview vocabulary:
-/// no-successful-sync | source-item-unverified | source-item-unmapped | no-previous-data.
-/// Purchasing figures keep using <see cref="MetricAvailability"/> unchanged; a sales
-/// unavailability never affects them and vice versa. The Overview service additionally sets
-/// <see cref="SectionFault"/> when the sales section itself faults (FR-023/FR-025).
+/// Per-figure sales metric availability (data-model.md §4/§5, research R2/R5). Which source items
+/// each sales figure depends on, and why it is unavailable. Reason codes reuse the Overview
+/// vocabulary: no-successful-sync | source-item-unverified | source-item-unmapped |
+/// no-previous-data | resync-required. Purchasing figures keep using <see cref="MetricAvailability"/>
+/// unchanged; a sales unavailability never affects them and vice versa. The Overview service
+/// additionally sets <see cref="SectionFault"/> when the sales section itself faults (FR-023/FR-025).
 /// </summary>
 public static class SalesMetricAvailability
 {
@@ -18,6 +18,9 @@ public static class SalesMetricAvailability
     public const string SourceItemUnverified = "source-item-unverified";
     public const string SourceItemUnmapped = "source-item-unmapped";
     public const string NoPreviousData = "no-previous-data";
+
+    /// <summary>The synced sales copy lacks the current signature for a usable item; a full sync is required.</summary>
+    public const string ResyncRequired = "resync-required";
 
     /// <summary>
     /// The sales section faulted while it was being computed (for example a sales query failed).
@@ -33,18 +36,58 @@ public static class SalesMetricAvailability
     public const string FigureReturns = "returns";
     public const string FigureDiscounts = "discounts";
     public const string FigureVat = "vat";
+    public const string FigureWithTax = "withTax";
     public const string FigureComparison = "comparison";
     public const string FigureTrend = "trend";
     public const string FigureActivePharmacies = "activePharmacies";
     public const string FigureTopPharmacies = "topPharmacies";
+    public const string FigureNonPharmacyNet = "nonPharmacyNet";
     public const string FigureTopProducts = "topProducts";
 
     /// <summary>Every sales figure id, in payload order; internal for the degraded-section assembly.</summary>
     internal static readonly string[] AllFigures =
     {
-        FigureNet, FigureGross, FigureReturns, FigureDiscounts, FigureVat,
-        FigureComparison, FigureTrend, FigureActivePharmacies, FigureTopPharmacies, FigureTopProducts,
+        FigureNet, FigureGross, FigureReturns, FigureDiscounts, FigureVat, FigureWithTax,
+        FigureComparison, FigureTrend, FigureActivePharmacies, FigureTopPharmacies,
+        FigureNonPharmacyNet, FigureTopProducts,
     };
+
+    /// <summary>The copy-format marker is current (format &gt;= 2); a missing/stale copy needs a full sync.</summary>
+    internal static bool IsCopyCurrent(int? storedFormat) => !SyncRunner.RequiresFullSalesRead(storedFormat);
+
+    // Signature slots checked per figure dependency (see SalesCopySignatures for the canonical shape).
+    private static readonly string[] HeaderCoreSlots =
+        ["object", "filters", "cancelled", "dateFormat", "items.key", "items.pageColumn", "items.date"];
+
+    private static readonly string[] HeaderTaxSlots = ["items.tax"];
+    private static readonly string[] HeaderDocDiscountSlots = ["items.docDiscount"];
+    private static readonly string[] HeaderPharmacyKeySlots = ["items.pharmacyKey"];
+
+    private static readonly string[] HeaderCoreTaxSlots =
+        [.. HeaderCoreSlots, .. HeaderTaxSlots];
+
+    private static readonly string[] HeaderCorePharmacyKeySlots =
+        [.. HeaderCoreSlots, .. HeaderPharmacyKeySlots];
+
+    private static readonly string[] MasterCoreSlots =
+        ["object", "filters", "items.key", "items.pageColumn"];
+
+    private static readonly string[] MasterTypeSlots =
+        [.. MasterCoreSlots, "items.type"];
+
+    private static readonly string[] MasterTypeNameSlots =
+        [.. MasterTypeSlots, "items.name"];
+
+    private static readonly string[] LineCoreSlots =
+        ["object", "filters", "items.key", "items.pageColumn", "items.documentKey", "items.grossAmount", "amountSign"];
+
+    private static readonly string[] LineAmountSlots =
+        [.. LineCoreSlots, "items.lineDiscount"];
+
+    private static readonly string[] LineProductKeySlots = ["items.productKey"];
+
+    private static readonly IReadOnlyDictionary<string, string> NoSignatures =
+        new Dictionary<string, string>();
 
     /// <summary>
     /// Evaluates every sales figure. Value <c>null</c> = available; otherwise the reason code.
@@ -55,12 +98,19 @@ public static class SalesMetricAvailability
     /// is null; under <c>lineAndDocument</c> the line-amount figures also need the document-discount
     /// column on both headers. The comparison's "no previous month" case depends on the selected
     /// month and is decided by the Overview service (<see cref="NoPreviousData"/>).
+    /// Map reasons always win: a missing/unverified map item returns its own reason before any
+    /// signature check. Otherwise, a usable item whose saved per-table signature is missing (never
+    /// read, including a stale/missing format marker and a missing saved value) or differs from the
+    /// current map gives <see cref="ResyncRequired"/> ONLY for the figures that depend on that item.
+    /// A Release-1-only map has only map reasons and never becomes resync-required.
     /// </summary>
     public static IReadOnlyDictionary<string, string?> Evaluate(
         SourceMap? map,
         bool isProduction,
         bool hasSucceededSync,
-        string? salesBasis = null)
+        string? salesBasis = null,
+        bool copyCurrent = true,
+        SalesCopyState? copy = null)
     {
         var result = new Dictionary<string, string?>();
         if (!hasSucceededSync)
@@ -71,6 +121,39 @@ public static class SalesMetricAvailability
             }
 
             return result;
+        }
+
+        var copyIsCurrent = (copy?.CopyCurrent ?? true) && copyCurrent;
+        var savedSignatures = copy?.SavedSignatures;
+        var signaturesChecked = !copyIsCurrent || savedSignatures is not null;
+        var mapping = map is null ? null : new SalesMapping(map, isProduction);
+        var currentSignatures = signaturesChecked && mapping is not null
+            ? SalesCopySignatures.Build(mapping)
+            : NoSignatures;
+        IReadOnlyDictionary<string, string> saved = !copyIsCurrent
+            ? NoSignatures
+            : savedSignatures is null
+                ? NoSignatures
+                : SalesCopySignatures.CanonicalizeSignatures(savedSignatures);
+
+        string? SignatureGap(params (string Table, string[] Slots)[] dependencies)
+        {
+            if (!signaturesChecked)
+            {
+                return null;
+            }
+
+            foreach (var (table, slots) in dependencies)
+            {
+                if (!currentSignatures.TryGetValue(table, out var current) ||
+                    !saved.TryGetValue(table, out var savedSignature) ||
+                    !SalesCopySignatures.MatchesAll(current, savedSignature, slots))
+                {
+                    return ResyncRequired;
+                }
+            }
+
+            return null;
         }
 
         var lineAndDocument = string.Equals(
@@ -100,12 +183,18 @@ public static class SalesMetricAvailability
             EntityReason(map?.SalesLine, isProduction),
             BlockingReason(SalesEntityRequirements.Line(map?.SalesLine, isProduction)));
 
+        var returnLineReason = First(
+            EntityReason(map?.SalesReturnLine, isProduction),
+            BlockingReason(SalesEntityRequirements.ReturnLine(map?.SalesReturnLine, isProduction)));
+
         // The line-amount family: basis + both headers + the line's amount items (data-model.md §4).
         var lineAmountReason = First(
             lineReason,
-            FieldReason(map?.SalesLine?.LineDiscount, isProduction));
+            returnLineReason,
+            FieldReason(map?.SalesLine?.LineDiscount, isProduction),
+            FieldReason(map?.SalesReturnLine?.LineDiscount, isProduction));
 
-        var netReason = First(
+        var netMapReason = First(
             basisReason,
             invoiceHeaderReason,
             returnHeaderReason,
@@ -113,59 +202,249 @@ public static class SalesMetricAvailability
             DocDiscountReason(map?.SalesInvoice, lineAndDocument, isProduction),
             DocDiscountReason(map?.SalesReturn, lineAndDocument, isProduction));
 
-        // VAT: headers + a readable line (which includes its gross amount: a line without one is never
-        // synced) + vat; independent of the discount basis.
-        var vatReason = First(
+        // VAT: both headers and their header tax items only; independent of the discount basis,
+        // the line entities and the retired line VAT (spec 011 FR-019).
+        var vatMapReason = First(
             invoiceHeaderReason,
             returnHeaderReason,
-            lineReason,
-            FieldReason(map?.SalesLine?.Vat, isProduction));
+            FieldReason(map?.SalesInvoice?.Tax, isProduction),
+            FieldReason(map?.SalesReturn?.Tax, isProduction));
+
+        // Customer-type classification: pharmacy.type column + top-level customerTypes values +
+        // status (spec 011 FR-005/FR-021). Missing/unverified blanks active/top pharmacies and the
+        // non-pharmacy line only; company totals stay shown. Values are applied at query time, so
+        // changing only pharmacyValues needs no resync.
+        var pharmacyTypeReason = FieldReason(map?.Pharmacy?.Type, isProduction);
+        var customerTypesReason = CustomerTypesReason(map?.CustomerTypes, isProduction);
 
         // Active pharmacies: the documents' pharmacy link + readable lines (a document without lines does
-        // not count) + a readable pharmacy master (name not needed).
+        // not count) + a readable pharmacy master (name not needed) + the pharmacy-kind mapping.
         var pharmacyKeyReason = First(
             FieldReason(map?.SalesInvoice?.PharmacyKey, isProduction),
             FieldReason(map?.SalesReturn?.PharmacyKey, isProduction));
         var pharmacyEntityReason = First(
             EntityReason(map?.Pharmacy, isProduction),
             BlockingReason(SalesEntityRequirements.Master(map?.Pharmacy, isProduction)));
-        var activePharmaciesReason = First(
+
+        var activePharmaciesMapReason = First(
             invoiceHeaderReason,
             returnHeaderReason,
             lineReason,
+            returnLineReason,
             pharmacyKeyReason,
-            pharmacyEntityReason);
+            pharmacyEntityReason,
+            pharmacyTypeReason,
+            customerTypesReason);
 
-        // Top pharmacies: net sales + the pharmacy master's key/name + the document link.
-        var topPharmaciesReason = First(
-            netReason,
+        // Top pharmacies: net sales + the pharmacy master's key/name + the document link + pharmacy-kind.
+        var topPharmaciesMapReason = First(
+            netMapReason,
             pharmacyEntityReason,
             FieldReason(map?.Pharmacy?.Name, isProduction),
-            pharmacyKeyReason);
+            pharmacyKeyReason,
+            pharmacyTypeReason,
+            customerTypesReason);
+
+        // Non-pharmacy net sales: net sales + the header customer link + the master + pharmacy-kind
+        // mapping (any other non-blank type value is known other/staff).
+        var nonPharmacyNetMapReason = First(
+            netMapReason,
+            pharmacyKeyReason,
+            pharmacyEntityReason,
+            pharmacyTypeReason,
+            customerTypesReason);
 
         // Top products: net sales + the shared-master decision (productMaster.shared usable, or a
         // separately mapped sales product entity — not mappable in this phase) + the shared product
-        // master's key/name + the line's product link.
-        var topProductsReason = First(
-            netReason,
+        // master's key/name + the product link on both line entities.
+        var topProductsMapReason = First(
+            netMapReason,
             ProductMasterReason(map?.ProductMaster, isProduction),
             EntityReason(map?.Product, isProduction),
             FieldReason(map?.Product?.Key, isProduction),
             FieldReason(map?.Product?.Name, isProduction),
-            FieldReason(map?.SalesLine?.ProductKey, isProduction));
+            FieldReason(map?.SalesLine?.ProductKey, isProduction),
+            FieldReason(map?.SalesReturnLine?.ProductKey, isProduction));
+
+        var withTaxMapReason = First(netMapReason, vatMapReason);
+
+        // Per-figure signature dependencies. Only usable items are in a signature, so a newly
+        // confirmed item adds its slot and clears only the figures that depend on it.
+        var netDependencies = new List<(string Table, string[] Slots)>
+        {
+            (LogicalTables.SalesInvoice, HeaderCoreSlots),
+            (LogicalTables.SalesReturn, HeaderCoreSlots),
+            (LogicalTables.SalesLine, LineAmountSlots),
+            (LogicalTables.SalesReturnLine, LineAmountSlots),
+        };
+        if (lineAndDocument)
+        {
+            netDependencies.Add((LogicalTables.SalesInvoice, HeaderDocDiscountSlots));
+            netDependencies.Add((LogicalTables.SalesReturn, HeaderDocDiscountSlots));
+        }
+
+        var vatDependencies = new (string Table, string[] Slots)[]
+        {
+            (LogicalTables.SalesInvoice, HeaderCoreTaxSlots),
+            (LogicalTables.SalesReturn, HeaderCoreTaxSlots),
+        };
+
+        var activePharmaciesDependencies = new (string Table, string[] Slots)[]
+        {
+            (LogicalTables.SalesInvoice, HeaderCorePharmacyKeySlots),
+            (LogicalTables.SalesReturn, HeaderCorePharmacyKeySlots),
+            (LogicalTables.SalesLine, LineCoreSlots),
+            (LogicalTables.SalesReturnLine, LineCoreSlots),
+            (LogicalTables.Pharmacy, MasterTypeSlots),
+        };
+
+        var topPharmaciesDependencies = new List<(string Table, string[] Slots)>(netDependencies)
+        {
+            (LogicalTables.SalesInvoice, HeaderPharmacyKeySlots),
+            (LogicalTables.SalesReturn, HeaderPharmacyKeySlots),
+            (LogicalTables.Pharmacy, MasterTypeNameSlots),
+        };
+
+        var nonPharmacyNetDependencies = new List<(string Table, string[] Slots)>(netDependencies)
+        {
+            (LogicalTables.SalesInvoice, HeaderPharmacyKeySlots),
+            (LogicalTables.SalesReturn, HeaderPharmacyKeySlots),
+            (LogicalTables.Pharmacy, MasterTypeSlots),
+        };
+
+        var topProductsDependencies = new List<(string Table, string[] Slots)>(netDependencies)
+        {
+            (LogicalTables.SalesLine, LineProductKeySlots),
+            (LogicalTables.SalesReturnLine, LineProductKeySlots),
+        };
+
+        var netReason = First(netMapReason, SignatureGap(netDependencies.ToArray()));
+        var vatReason = First(vatMapReason, SignatureGap(vatDependencies));
+
+        // With-tax total: net sales + net tax; unavailable whenever either side is unavailable,
+        // with map reasons first and then the first signature gap of either side (FR-020).
+        var withTaxDependencies = netDependencies.Concat(vatDependencies).ToArray();
+        var withTaxReason = First(withTaxMapReason, SignatureGap(withTaxDependencies));
+
+        var activePharmaciesReason = First(
+            activePharmaciesMapReason,
+            SignatureGap(activePharmaciesDependencies));
+
+        var topPharmaciesReason = First(
+            topPharmaciesMapReason,
+            SignatureGap(topPharmaciesDependencies.ToArray()));
+
+        var nonPharmacyNetReason = First(
+            nonPharmacyNetMapReason,
+            SignatureGap(nonPharmacyNetDependencies.ToArray()));
+
+        var topProductsReason = First(
+            topProductsMapReason,
+            SignatureGap(topProductsDependencies.ToArray()));
 
         result[FigureNet] = netReason;
         result[FigureGross] = netReason;
         result[FigureReturns] = netReason;
         result[FigureDiscounts] = netReason;
         result[FigureVat] = vatReason;
+        result[FigureWithTax] = withTaxReason;
         result[FigureComparison] = netReason;
         result[FigureTrend] = netReason;
         result[FigureActivePharmacies] = activePharmaciesReason;
         result[FigureTopPharmacies] = topPharmaciesReason;
+        result[FigureNonPharmacyNet] = nonPharmacyNetReason;
         result[FigureTopProducts] = topProductsReason;
 
         return result;
+    }
+
+    /// <summary>
+    /// Adds the filter's own key item to a compared metric's reason for a filtered reconciliation:
+    /// <c>--pharmacy</c> needs header <c>pharmacyKey</c> on both headers (map reason and
+    /// <c>items.pharmacyKey</c> signature slot), <c>--product</c> needs line <c>productKey</c> on
+    /// both line entities (map reason and <c>items.productKey</c> signature slot). Map reasons win
+    /// over a signature gap; an unfiltered run or one with no signature state is unchanged. Saved
+    /// signatures are never returned, only the reason code.
+    /// </summary>
+    internal static string? FilterKeyReason(
+        SourceMap? map,
+        bool isProduction,
+        string? filterKind,
+        string? existingReason,
+        bool copyCurrent = true,
+        SalesCopyState? copy = null)
+    {
+        (string Table, string[] Slots)[] dependencies;
+        string? keyMapReason;
+        if (string.Equals(filterKind, "pharmacy", System.StringComparison.Ordinal))
+        {
+            keyMapReason = First(
+                FieldReason(map?.SalesInvoice?.PharmacyKey, isProduction),
+                FieldReason(map?.SalesReturn?.PharmacyKey, isProduction));
+            dependencies =
+            [
+                (LogicalTables.SalesInvoice, HeaderPharmacyKeySlots),
+                (LogicalTables.SalesReturn, HeaderPharmacyKeySlots),
+            ];
+        }
+        else if (string.Equals(filterKind, "product", System.StringComparison.Ordinal))
+        {
+            keyMapReason = First(
+                FieldReason(map?.SalesLine?.ProductKey, isProduction),
+                FieldReason(map?.SalesReturnLine?.ProductKey, isProduction));
+            dependencies =
+            [
+                (LogicalTables.SalesLine, LineProductKeySlots),
+                (LogicalTables.SalesReturnLine, LineProductKeySlots),
+            ];
+        }
+        else
+        {
+            return existingReason;
+        }
+
+        if (keyMapReason is not null)
+        {
+            // A map reason always wins; keep another map reason when it already explains the figure.
+            return existingReason is not null && existingReason != ResyncRequired
+                ? existingReason
+                : keyMapReason;
+        }
+
+        if (existingReason is not null)
+        {
+            return existingReason;
+        }
+
+        var copyIsCurrent = (copy?.CopyCurrent ?? true) && copyCurrent;
+        var savedSignatures = copy?.SavedSignatures;
+        var signaturesChecked = !copyIsCurrent || savedSignatures is not null;
+        if (!signaturesChecked)
+        {
+            return null;
+        }
+
+        var mapping = map is null ? null : new SalesMapping(map, isProduction);
+        var currentSignatures = mapping is null
+            ? NoSignatures
+            : SalesCopySignatures.Build(mapping);
+        IReadOnlyDictionary<string, string> saved = !copyIsCurrent
+            ? NoSignatures
+            : savedSignatures is null
+                ? NoSignatures
+                : SalesCopySignatures.CanonicalizeSignatures(savedSignatures);
+
+        foreach (var (table, slots) in dependencies)
+        {
+            if (!currentSignatures.TryGetValue(table, out var current) ||
+                !saved.TryGetValue(table, out var savedSignature) ||
+                !SalesCopySignatures.MatchesAll(current, savedSignature, slots))
+            {
+                return ResyncRequired;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>First non-null reason in order, or null when every item is usable.</summary>
@@ -208,6 +487,25 @@ public static class SalesMetricAvailability
 
     private static string? EntityReason(SourceMapEntity? entity, bool isProduction) =>
         Reason(entity?.Object, entity?.Status, isProduction);
+
+    /// <summary>
+    /// The customer-type mapping: missing item or no pharmacy values reads unmapped, an invalid
+    /// shape or a status not usable in this data mode reads unverified, usable otherwise.
+    /// </summary>
+    private static string? CustomerTypesReason(SourceMapCustomerTypes? customerTypes, bool isProduction)
+    {
+        if (customerTypes is null || customerTypes.PharmacyValues.Count == 0)
+        {
+            return SourceItemUnmapped;
+        }
+
+        if (customerTypes.ShapeInvalid || !SourceMap.IsStatusUsable(customerTypes.Status, isProduction))
+        {
+            return SourceItemUnverified;
+        }
+
+        return null;
+    }
 
     private static string? FieldReason(SourceMapField? field, bool isProduction) =>
         Reason(field is { HasColumns: true } ? "mapped" : null, field?.Status, isProduction);

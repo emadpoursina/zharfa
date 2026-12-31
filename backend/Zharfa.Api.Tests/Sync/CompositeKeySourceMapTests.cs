@@ -514,4 +514,167 @@ public class CompositeKeySourceMapTests
         };
         Assert.Contains(ValidateMerged(root), p => p.Code == "multiply-not-allowed");
     }
+
+    // ---- spec 011: shared return-line object, independent linkage arity, pageColumn fallback ----
+
+    [Fact]
+    public void Sales_return_line_can_use_the_shared_inventory_line_object_with_its_own_composite_document_key()
+    {
+        var root = MergedSalesJson();
+        var returnLine = new JsonObject
+        {
+            ["object"] = "dbo.SimInvDocItem",
+            ["kind"] = "table",
+            ["hostFiltered"] = false,
+            ["status"] = "candidate",
+            ["key"] = Column("SimLineId"),
+            ["documentKey"] = Columns("SimDocYear", "SimDocNo", "SimDocSerial"),
+            ["productKey"] = Column("SimProductId"),
+            ["quantity"] = Column("SimQuantity"),
+            ["grossAmount"] = new JsonObject
+            {
+                ["multiply"] = new JsonArray("SimQuantity", "SimPrice"),
+                ["amountSign"] = "abs",
+                ["status"] = "candidate",
+            },
+            ["lineDiscount"] = Column("SimLineDiscount"),
+            ["change"] = new JsonObject { ["strategy"] = "full" },
+        };
+        root["entities"]!["salesReturnLine"] = returnLine;
+
+        Assert.Empty(ValidateMerged(root));
+        var map = LoadMerged(root);
+        var mapping = new SalesMapping(map, isProduction: false);
+        Assert.NotNull(map.PurchaseLine);
+        Assert.NotNull(mapping.SalesReturnLine);
+        Assert.Equal(map.PurchaseLine!.Object, mapping.SalesReturnLine!.Object, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(["SimQuantity", "SimPrice"], mapping.SalesReturnLine.Gross);
+    }
+
+    [Fact]
+    public void Sales_return_line_document_key_must_match_salesReturn_key_not_salesInvoice_key()
+    {
+        var root = CompositeSalesJson();
+        root["entities"]!["salesReturnLine"] = new JsonObject
+        {
+            ["object"] = "dbo.SimInvDocItem",
+            ["kind"] = "table",
+            ["hostFiltered"] = false,
+            ["status"] = "candidate",
+            ["key"] = Column("SimLineId"),
+            ["documentKey"] = Columns("SimDocYear", "SimDocCenter", "SimDocId"),
+            ["grossAmount"] = new JsonObject
+            {
+                ["multiply"] = new JsonArray("SimQuantity", "SimPrice"),
+                ["amountSign"] = "abs",
+                ["status"] = "candidate",
+            },
+            ["change"] = new JsonObject { ["strategy"] = "full" },
+        };
+        Assert.Empty(ValidateMerged(root));
+
+        Entity(root, "salesReturnLine")["documentKey"] = Columns("SimDocYear", "SimDocId");
+        Assert.Contains(ValidateMerged(root), p => p.Code == "document-key-mismatch");
+    }
+
+    [Fact]
+    public void Single_column_key_page_column_is_optional_and_falls_back_to_the_key()
+    {
+        var root = PromoteAll(MergedSalesJson());
+        Entity(root, "pharmacy")["pageColumn"] = new JsonObject
+        {
+            ["column"] = "SimPharmacyPage",
+            ["status"] = "unknown",
+        };
+        // In production the unknown pageColumn is unusable, but a single-column key still pages by itself.
+        var map = LoadMerged(root);
+        var production = new SalesMapping(map, isProduction: true);
+        Assert.NotNull(production.Pharmacy);
+        Assert.Equal("SimPharmacyId", production.Pharmacy!.Key);
+        Assert.Equal(["SimPharmacyId"], production.Pharmacy.KeyColumns);
+
+        // A composite key with an unusable pageColumn is skipped instead.
+        var composite = CompositeSalesJson();
+        var promoted = PromoteAll(composite);
+        Entity(promoted, "salesInvoice")["pageColumn"]!["status"] = "unknown";
+        var compositeMap = LoadMerged(promoted);
+        Assert.Null(new SalesMapping(compositeMap, isProduction: true).SalesInvoice);
+    }
+
+    private static JsonObject PromoteAll(JsonObject root)
+    {
+        void Walk(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject obj:
+                    foreach (var (name, child) in obj)
+                    {
+                        if (name == "status" && child is JsonValue value &&
+                            value.TryGetValue<string>(out var status) && status == "candidate")
+                        {
+                            obj[name] = "confirmed";
+                        }
+                        else
+                        {
+                            Walk(child);
+                        }
+                    }
+                    break;
+                case JsonArray array:
+                    foreach (var item in array)
+                    {
+                        Walk(item);
+                    }
+                    break;
+            }
+        }
+
+        Walk(root);
+        return root;
+    }
+
+
+    // ---- spec 011 US4 (T022): master keys, optional pageColumn fallback, composite skip ----
+
+    [Fact]
+    public void Single_column_pharmacy_and_representative_keys_page_by_the_key_when_page_column_is_absent()
+    {
+        var root = PromoteAll(MergedSalesJson());
+        Entity(root, "pharmacy").Remove("pageColumn");
+        Entity(root, "salesRepresentative").Remove("pageColumn");
+
+        var map = LoadMerged(root);
+        var production = new SalesMapping(map, isProduction: true);
+
+        Assert.NotNull(production.Pharmacy);
+        Assert.Equal("SimPharmacyId", production.Pharmacy!.Key);
+        Assert.Equal(["SimPharmacyId"], production.Pharmacy.KeyColumns);
+        Assert.NotNull(production.SalesRepresentative);
+        Assert.Equal("SimRepId", production.SalesRepresentative!.Key);
+        Assert.Equal(["SimRepId"], production.SalesRepresentative.KeyColumns);
+        Assert.Empty(SourceMapProductionGate.Warnings(map, isProduction: true));
+    }
+
+    [Fact]
+    public void Composite_master_key_with_an_unusable_page_column_skips_the_entity_and_warns()
+    {
+        var root = PromoteAll(MergedSalesJson());
+        var pharmacy = Entity(root, "pharmacy");
+        pharmacy["key"] = Columns("SimPharmacyId", "SimCntr");
+        pharmacy["pageColumn"]!["status"] = "candidate"; // unusable in production
+
+        Assert.Empty(ValidateMerged(root)); // validator accepts a mapped pageColumn; only production skips
+        var map = LoadMerged(root);
+        Assert.Null(new SalesMapping(map, isProduction: true).Pharmacy);
+
+        var warning = Assert.Single(SourceMapProductionGate.Warnings(map, isProduction: true));
+        Assert.Contains("pharmacy.pageColumn", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sim", warning, StringComparison.Ordinal);
+
+        var demo = new SalesMapping(map, isProduction: false);
+        Assert.NotNull(demo.Pharmacy);
+        Assert.Equal("SimPharmacyPage", demo.Pharmacy!.Key);
+    }
+
 }

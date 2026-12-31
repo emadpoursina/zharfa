@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { DataModeBadge } from '../components/DataModeBadge';
-import { getDataQuality, ApiError, type DataQualityIssueType, type DataQualityPage } from '../services/api';
+import { getDataQuality, ApiError, type DataQualityExample, type DataQualityIssueType, type DataQualityPage } from '../services/api';
 import { toPersianDigits } from '../utils/jalali';
 
 /** Contracts/api.md §9 strings, copied exactly. */
@@ -33,6 +33,33 @@ function countText(count: number | null): string {
     return NONE_TEXT;
   }
   return `${toPersianDigits(count)} رکورد`;
+}
+
+const SALES_EXAMPLE_KINDS: ReadonlySet<DataQualityExample['recordKind']> = new Set([
+  'sales_document',
+  'sales_line',
+  'receivable_document',
+  'receivable_cheque',
+]);
+
+function isSalesExample(example: DataQualityExample): boolean {
+  return SALES_EXAMPLE_KINDS.has(example.recordKind);
+}
+
+/** The party column of an example: pharmacy for sales/receivables, vendor for purchases/financials. */
+function partyOf(example: DataQualityExample): string {
+  return isSalesExample(example) ? example.pharmacy ?? '—' : example.vendor ?? '—';
+}
+
+/** The party column header matches the examples of the card. */
+function partyHeaderOf(examples: DataQualityExample[]): string {
+  if (examples.length > 0 && examples.every(isSalesExample)) {
+    return 'داروخانه';
+  }
+  if (examples.length > 0 && examples.every((example) => !isSalesExample(example))) {
+    return 'تأمین‌کننده';
+  }
+  return 'تأمین‌کننده / داروخانه';
 }
 
 interface IssueCardProps {
@@ -79,7 +106,7 @@ function IssueCard({ issue, focused }: IssueCardProps) {
                   تاریخ
                 </th>
                 <th scope="col" className="px-3 py-2 text-right font-semibold">
-                  تأمین‌کننده / داروخانه
+                  {partyHeaderOf(issue.examples)}
                 </th>
                 <th scope="col" className="px-3 py-2 text-right font-semibold">
                   کالا
@@ -98,7 +125,7 @@ function IssueCard({ issue, focused }: IssueCardProps) {
                   <td className="px-3 py-2 whitespace-nowrap text-gray-800">
                     {example.dateJalali ? toPersianDigits(example.dateJalali) : '—'}
                   </td>
-                  <td className="px-3 py-2 text-gray-800">{example.vendor ?? example.pharmacy ?? '—'}</td>
+                  <td className="px-3 py-2 text-gray-800">{partyOf(example)}</td>
                   <td className="px-3 py-2 text-gray-800">{example.product ?? '—'}</td>
                   <td className="px-3 py-2 whitespace-nowrap text-gray-800">{example.fieldLabel}</td>
                 </tr>

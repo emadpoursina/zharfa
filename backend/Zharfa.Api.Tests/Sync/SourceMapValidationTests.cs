@@ -1084,6 +1084,11 @@ public class SourceMapValidationTests
             Columns = ["SimDocYear", "SimDocId"],
             Status = "candidate",
         };
+        map.SalesReturnLine!.DocumentKey = new SourceMapField
+        {
+            Columns = ["SimDocYear", "SimDocId"],
+            Status = "candidate",
+        };
 
         var problems = SourceMapValidator.Validate(map, MergedPolicy());
 
@@ -1147,6 +1152,7 @@ public class SourceMapValidationTests
             Columns = ["SimDocYear", "SimDocKind", "SimDocId"],
             Status = "candidate",
         };
+        map.SalesInvoice.PageColumn = null;
 
         var problems = SourceMapValidator.Validate(map, MergedPolicy());
 
@@ -1337,5 +1343,260 @@ public class SourceMapValidationTests
         Assert.Null(production.ReceivableDocument);
         Assert.Null(production.ReceivableCheque);
         Assert.False(production.IsSalesDiscountBasisUsable);
+    }
+
+    // ---- spec 011 (T007): shared return-line object, linkage arity, multiply, customerTypes ----
+
+    private static SourceMapEntity ReturnLineEntity()
+    {
+        return new SourceMapEntity
+        {
+            Object = "dbo.SimInvDocItem",
+            Kind = "table",
+            HostFiltered = false,
+            Status = "candidate",
+            Key = new SourceMapField { Column = "SimLineId", Status = "candidate" },
+            DocumentKey = new SourceMapField
+            {
+                Columns = ["SimDocYear", "SimDocNo", "SimDocSerial"],
+                Status = "candidate",
+            },
+            ProductKey = new SourceMapField { Column = "SimProductId", Status = "candidate" },
+            Quantity = new SourceMapField { Column = "SimQuantity", Status = "candidate" },
+            GrossAmount = new SourceMapAmountField
+            {
+                Multiply = ["SimQuantity", "SimPrice"],
+                AmountSign = "abs",
+                Status = "candidate",
+            },
+            LineDiscount = new SourceMapField { Column = "SimLineDiscount", Status = "candidate" },
+            Change = new SourceMapChange { Strategy = "full" },
+        };
+    }
+
+    [Fact]
+    public void Addition_salesReturnLine_may_share_the_purchaseLine_object_and_needs_no_line_filter()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesReturnLine = ReturnLineEntity();
+
+        Assert.Empty(SourceMapValidator.Validate(map, MergedPolicy()));
+        Assert.Equal(map.PurchaseLine!.Object, map.SalesReturnLine.Object, StringComparer.OrdinalIgnoreCase);
+        Assert.Empty(map.SalesReturnLine.Filter);
+    }
+
+    [Fact]
+    public void Addition_salesReturnLine_documentKey_is_required_and_matches_only_salesReturn_key_arity()
+    {
+        var missing = LoadSalesExampleMerged();
+        missing.SalesReturnLine = ReturnLineEntity();
+        missing.SalesReturnLine.DocumentKey = null;
+        Assert.Contains(SourceMapValidator.Validate(missing, MergedPolicy()), p => p.Code == "document-key-missing");
+
+        var mismatch = LoadSalesExampleMerged();
+        mismatch.SalesReturnLine = ReturnLineEntity();
+        mismatch.SalesReturn!.Key = new SourceMapField { Columns = ["SimDocYear", "SimDocNo"], Status = "candidate" };
+        mismatch.SalesReturn.PageColumn = new SourceMapField { Column = "SimRowGuid", Status = "candidate" };
+        Assert.Contains(SourceMapValidator.Validate(mismatch, MergedPolicy()), p => p.Code == "document-key-mismatch");
+    }
+
+    [Fact]
+    public void Addition_salesLine_documentKey_arity_matches_only_salesInvoice_key()
+    {
+        var map = LoadSalesExampleMerged();
+        // salesLine and salesInvoice keep the 3-column key; salesReturn (with its return line)
+        // changes to 2 columns and must not affect the salesLine linkage check.
+        map.SalesReturn!.Key = new SourceMapField { Columns = ["SimDocYear", "SimDocNo"], Status = "candidate" };
+        map.SalesReturn.PageColumn = new SourceMapField { Column = "SimRowGuid", Status = "candidate" };
+        map.SalesReturnLine!.DocumentKey = new SourceMapField { Columns = ["SimDocYear", "SimDocNo"], Status = "candidate" };
+
+        Assert.DoesNotContain(SourceMapValidator.Validate(map, MergedPolicy()), p => p.Code == "document-key-mismatch");
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(3, true)]
+    public void Addition_salesReturnLine_requires_exactly_two_multiply_columns(int? count, bool expectProblem)
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesReturnLine = ReturnLineEntity();
+        if (count is null)
+        {
+            map.SalesReturnLine.GrossAmount = new SourceMapAmountField
+            {
+                Column = "SimLineAmount",
+                AmountSign = "abs",
+                Status = "candidate",
+            };
+        }
+        else
+        {
+            map.SalesReturnLine.GrossAmount!.Multiply = Enumerable.Range(0, count.Value).Select(i => "SimCol" + i).ToList();
+        }
+
+        var problems = SourceMapValidator.Validate(map, MergedPolicy());
+        Assert.Equal(expectProblem, problems.Any(p => p.Code == "multiply-invalid"));
+    }
+
+    [Fact]
+    public void Addition_multiply_is_allowed_only_on_line_grossAmounts()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesReturnLine = ReturnLineEntity();
+        Assert.DoesNotContain(SourceMapValidator.Validate(map, MergedPolicy()), p => p.Code == "multiply-not-allowed");
+
+        map.SalesInvoice!.Tax = new SourceMapAmountField
+        {
+            Multiply = ["SimA", "SimB"],
+            AmountSign = "asIs",
+            Status = "candidate",
+        };
+        Assert.Contains(SourceMapValidator.Validate(map, MergedPolicy()), p => p.Code == "multiply-not-allowed");
+    }
+
+    [Fact]
+    public void Addition_customerTypes_shape_status_and_values_are_validated()
+    {
+        var badShape = LoadExample();
+        badShape.CustomerTypes = new SourceMapCustomerTypes { Status = "candidate", ShapeInvalid = true };
+        Assert.Contains(SourceMapValidator.Validate(badShape, ExamplePolicy()), p => p.Code == "customer-types-invalid");
+
+        var badStatus = LoadExample();
+        badStatus.CustomerTypes = new SourceMapCustomerTypes { Status = "verified", ShapeInvalid = false };
+        badStatus.CustomerTypes.PharmacyValues.Add("SimKindPharmacy");
+        Assert.Contains(SourceMapValidator.Validate(badStatus, ExamplePolicy()), p => p.Code == "customer-types-invalid");
+
+        var confirmedEmpty = LoadExample();
+        confirmedEmpty.CustomerTypes = new SourceMapCustomerTypes { Status = "confirmed", ShapeInvalid = false };
+        Assert.Contains(SourceMapValidator.Validate(confirmedEmpty, ExamplePolicy()), p => p.Code == "customer-types-invalid");
+
+        var candidateEmpty = LoadExample();
+        candidateEmpty.CustomerTypes = new SourceMapCustomerTypes { Status = "candidate", ShapeInvalid = false };
+        Assert.Empty(SourceMapValidator.Validate(candidateEmpty, ExamplePolicy()));
+
+        var valid = LoadExample();
+        valid.CustomerTypes = new SourceMapCustomerTypes { Status = "confirmed", ShapeInvalid = false };
+        valid.CustomerTypes.PharmacyValues.Add("SimKindPharmacy");
+        Assert.Empty(SourceMapValidator.Validate(valid, ExamplePolicy()));
+    }
+
+    [Fact]
+    public void Addition_customerTypes_invalid_json_shape_is_rejected_by_the_loader_and_validator()
+    {
+        var root = JsonNode.Parse(File.ReadAllText(ExampleMapPath))!.AsObject();
+        root["customerTypes"] = new JsonObject
+        {
+            ["pharmacyValues"] = "SimKindPharmacy",
+            ["status"] = "candidate",
+        };
+        var result = SourceMap.Parse(root.ToJsonString());
+        Assert.True(result.IsValid, string.Join("; ", result.Problems.Select(p => p.Code)));
+        Assert.Contains(SourceMapValidator.Validate(result.Map, ExamplePolicy()), p => p.Code == "customer-types-invalid");
+    }
+
+    [Fact]
+    public void Addition_production_warnings_name_salesReturnLine_logically()
+    {
+        var map = LoadSalesExampleMerged();
+        map.SalesReturnLine = ReturnLineEntity();
+
+        var warnings = SourceMapProductionGate.Warnings(map, isProduction: true);
+
+        Assert.Contains(warnings, w => w.Contains("salesReturnLine", StringComparison.Ordinal));
+        Assert.DoesNotContain(warnings, w => w.Contains("Sim", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Addition_old_maps_load_and_validate_without_the_new_items()
+    {
+        var purchase = LoadExample();
+        Assert.Null(purchase.SalesReturnLine);
+        Assert.Null(purchase.CustomerTypes);
+        Assert.Empty(SourceMapValidator.Validate(purchase, ExamplePolicy()));
+
+        // The committed example now carries the 011 items; strip them to check the old shape.
+        var purchaseJson = JsonNode.Parse(File.ReadAllText(ExampleMapPath))!.AsObject();
+        var sales = JsonNode.Parse(File.ReadAllText(SalesExampleMapPath))!.AsObject();
+        var salesEntities = sales["entities"]!.AsObject();
+        salesEntities.Remove("salesReturnLine");
+        foreach (var header in new[] { "salesInvoice", "salesReturn" })
+        {
+            salesEntities[header]!.AsObject().Remove("tax");
+        }
+
+        salesEntities["pharmacy"]!.AsObject().Remove("type");
+        salesEntities["pharmacy"]!.AsObject().Remove("pageColumn");
+        salesEntities["salesRepresentative"]!.AsObject().Remove("pageColumn");
+        sales.Remove("customerTypes");
+
+        var entities = purchaseJson["entities"]!.AsObject();
+        foreach (var (name, entity) in salesEntities)
+        {
+            entities[name] = entity!.DeepClone();
+        }
+
+        foreach (var top in new[] { "salesDiscountBasis", "productMaster" })
+        {
+            purchaseJson[top] = sales[top]!.DeepClone();
+        }
+
+        var merged = SourceMap.Parse(purchaseJson.ToJsonString()).Map!;
+        Assert.Null(merged.SalesReturnLine);
+        Assert.Null(merged.CustomerTypes);
+        Assert.Empty(SourceMapValidator.Validate(merged, MergedPolicy()));
+    }
+
+
+    // ---- spec 011 T054: map scalar types (whole numbers stay long, decimals stay decimal) ----
+
+    [Fact]
+    public void Map_scalars_keep_whole_numbers_as_long_decimals_as_decimal_and_text_as_string()
+    {
+        var root = JsonNode.Parse(File.ReadAllText(ExampleMapPath))!.AsObject();
+        var filter = root["entities"]!["purchaseInvoice"]!["filter"]![0]!;
+
+        filter["value"] = JsonNode.Parse("0");
+        var zero = SourceMap.Parse(root.ToJsonString());
+        Assert.True(zero.IsValid, string.Join("; ", zero.Problems.Select(p => p.Code)));
+        Assert.IsType<long>(zero.Map!.PurchaseInvoice!.Filter[0].Value);
+        Assert.Equal(0L, zero.Map.PurchaseInvoice.Filter[0].Value);
+
+        filter["value"] = JsonNode.Parse("1.5");
+        var fraction = SourceMap.Parse(root.ToJsonString());
+        Assert.True(fraction.IsValid, string.Join("; ", fraction.Problems.Select(p => p.Code)));
+        Assert.IsType<decimal>(fraction.Map!.PurchaseInvoice!.Filter[0].Value);
+        Assert.Equal(1.5m, fraction.Map.PurchaseInvoice.Filter[0].Value);
+
+        filter["value"] = JsonValue.Create("SimTextValue");
+        var text = SourceMap.Parse(root.ToJsonString());
+        Assert.True(text.IsValid, string.Join("; ", text.Problems.Select(p => p.Code)));
+        Assert.IsType<string>(text.Map!.PurchaseInvoice!.Filter[0].Value);
+        Assert.Equal("SimTextValue", text.Map.PurchaseInvoice.Filter[0].Value);
+
+        root["entities"]!["purchaseInvoice"]!["cancelled"]!["value"] = JsonNode.Parse("0");
+        var cancelled = SourceMap.Parse(root.ToJsonString());
+        Assert.True(cancelled.IsValid, string.Join("; ", cancelled.Problems.Select(p => p.Code)));
+        Assert.IsType<long>(cancelled.Map!.PurchaseInvoice!.Cancelled!.Value);
+        Assert.Equal(0L, cancelled.Map.PurchaseInvoice.Cancelled.Value);
+    }
+
+    [Fact]
+    public void A_whole_number_map_filter_reaches_the_built_select_parameter_as_a_long()
+    {
+        var map = LoadSalesExampleMerged();
+        var source = new SalesMapping(map, isProduction: false).SalesReturn!;
+        var filter = source.Filters.Single(f => f.Op == MabnaFilterOp.Ne);
+        Assert.IsType<long>(filter.Value);
+        Assert.Equal(0L, filter.Value);
+
+        var command = MabnaSqlBuilder.Build(
+            new MabnaObjectName("dbo", "SimInvDoc"),
+            new MabnaQuery(source.Object, source.Columns, source.Filters),
+            maxRows: 1000);
+
+        Assert.Contains(command.Parameters, p => p.Value is long value && value == 0L);
+        Assert.DoesNotContain(command.Parameters, p => p.Value is decimal);
     }
 }
